@@ -47,6 +47,9 @@ class CaptureSource(str, Enum):
 PIPELINE_STEPS = [
     "grouping",
     "raw_to_jpg",
+    "align",
+    "exif_restore",
+    "ghost_detection",
     "hdr_merge",
     "ghost_application",
     "stitch",
@@ -89,6 +92,7 @@ def new_session(session_id: str, input_dir: str, raw_dir: str) -> dict:
         "input_dir": input_dir,
         "raw_dir": raw_dir,
         "groups": {},
+        "grouping_confirmed": False,
         "finished": False,
     }
 
@@ -143,7 +147,11 @@ class SessionState:
 
     def _load(self) -> dict:
         with open(self.state_file, encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
+        # Sessions created before a step was added lack its entry
+        for group in state["groups"].values():
+            group["steps"] = {**_empty_steps(), **group["steps"]}
+        return state
 
     def save(self):
         self._state["updated_at"] = datetime.now().isoformat()
@@ -248,6 +256,14 @@ class SessionState:
     def mark_finished(self):
         self._state["finished"] = True
         self.save()
+
+    def confirm_grouping(self):
+        self._state["grouping_confirmed"] = True
+        self.save()
+
+    @property
+    def grouping_confirmed(self) -> bool:
+        return self._state.get("grouping_confirmed", False)
 
     @property
     def is_finished(self) -> bool:

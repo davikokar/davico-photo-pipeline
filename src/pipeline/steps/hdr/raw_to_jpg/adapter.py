@@ -10,6 +10,7 @@ Bridges the pure converter worker to the orchestrator and SessionState:
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
 
 from pipeline.state import SessionState
@@ -33,12 +34,18 @@ logger = get_logger(__name__)
 RAW_TO_JPG_OUTPUT_SUBDIR = "raw_to_jpg"
 
 
-def run(state: SessionState, config: dict, log=None) -> Path | None:
+def run(
+    state: SessionState,
+    config: dict,
+    log=None,
+    group_ids: Collection[str] | None = None,
+) -> Path | None:
     """Run the RAW to JPG step for a session.
 
     :param SessionState state: Active session state (raw_dir is read from here)
     :param dict config: Full pipeline configuration
     :param log: Optional logger
+    :param group_ids: Restrict processing to these groups (all groups if ``None``)
     :return: Path to raw_conversions.json, or None if the step was skipped
     :rtype: Path | None
     """
@@ -74,6 +81,8 @@ def run(state: SessionState, config: dict, log=None) -> Path | None:
     # 4. Process every group
     for group in groups_payload["groups"]:
         group_id = group["id"]
+        if group_ids is not None and group_id not in group_ids:
+            continue
         log.info("raw_to_jpg: processing %s", group_id)
 
         convert_base_exposure = bool(raw_to_jpg_cfg.get("convert_base_exposure", False))

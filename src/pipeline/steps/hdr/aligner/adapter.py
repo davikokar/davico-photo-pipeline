@@ -8,6 +8,9 @@ Bridges the pure aligner worker to the orchestrator and SessionState:
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Collection
+
 import cv2
 from pathlib import Path
 
@@ -26,12 +29,24 @@ logger = get_logger(__name__)
 ALIGNMENT_OUTPUT_SUBDIR = "aligned"
 
 
-def run(state: SessionState, config: dict, log=None) -> Path | None:
+@functools.cache
+def _get_aligner() -> BracketedImagesAligner:
+    # LoFTR model is loaded once per process, even when called per group
+    return BracketedImagesAligner()
+
+
+def run(
+    state: SessionState,
+    config: dict,
+    log=None,
+    group_ids: Collection[str] | None = None,
+) -> Path | None:
     """Run the bracketed image alignment step for a session.
 
     :param SessionState state: Active session state
     :param dict config: Full pipeline configuration (not used yet, reserved)
     :param log: Optional logger
+    :param group_ids: Restrict processing to these groups (all groups if ``None``)
     :return: Path to ``alignments.json``, or ``None`` if nothing to do
     :rtype: Path | None
     """
@@ -48,7 +63,7 @@ def run(state: SessionState, config: dict, log=None) -> Path | None:
         return None
 
     output_root = session_dir / ALIGNMENT_OUTPUT_SUBDIR
-    aligner = BracketedImagesAligner()  # loads LoFTR model once for the whole session
+    aligner = _get_aligner()
     aggregate_path = None
 
     input_dir = Path(raw_conversions.get("input_dir", ""))
@@ -56,6 +71,8 @@ def run(state: SessionState, config: dict, log=None) -> Path | None:
 
     for group in raw_conversions["groups"]:
         group_id = group["id"]
+        if group_ids is not None and group_id not in group_ids:
+            continue
         log.info("alignment: processing %s", group_id)
 
         bracket_payloads = []
@@ -73,7 +90,7 @@ def run(state: SessionState, config: dict, log=None) -> Path | None:
                 if payload is not None:
                     bracket_payloads.append(payload)
         except Exception as exc:
-            state.step_failed(group_id, "hdr_merge", error=f"alignment failed: {exc}")
+            state.step_failed(group_id, "align", error=f"alignment failed: {exc}")
             raise
 
         if not bracket_payloads:

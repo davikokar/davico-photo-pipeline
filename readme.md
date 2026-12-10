@@ -37,14 +37,16 @@ review** (grouping, post-HDR, final).
 # 1. Activate the environment (see Development setup)
 source .venv/Scripts/activate
 
-# 2. Process a folder of photos (JPGs) with an optional RAW folder
+# 2. Process a folder of photos (JPGs). --raw-dir and --session-root are optional;
+#    the timestamped session folder is created inside --session-root.
 cd src
-python run.py process /path/to/session_jpgs /path/to/session_raws
+python run.py process /path/to/session_jpgs --raw-dir /path/to/session_raws --session-root /path/to/sessions
 
 # 3. When the pipeline pauses at the grouping review point:
 #    - open the generated groups_review.html in a browser
 #    - adjust the grouping, export a corrected groups_NNN.json into the session dir
-#    - return to the terminal and confirm to continue
+#    - return to the terminal: answer 'r' to reload and re-check, 'y' to continue
+#      ('n' stops; `python run.py resume <session_dir>` brings you back to the review)
 ```
 
 ---
@@ -82,6 +84,7 @@ grouping
   └─ human review
 raw_to_jpg          (terrestrial + RAW available)
 align               (terrestrial HDR + RAW available)
+exif_restore        (groups that were aligned)
 ghost_detection     (terrestrial HDR + RAW available)
 hdr_merge           (HDR groups only)
 ghost_application   (HDR groups with a ghost map)
@@ -198,17 +201,19 @@ Run from the `src/` directory. All commands accept `--config <path>` (defaults t
 
 | Command   | Description                              | Example |
 |-----------|------------------------------------------|---------|
-| `process` | Start a new session from source folders  | `python run.py process ./session_jpgs ./session_raws` |
+| `process` | Start a new session from source folders  | `python run.py process ./session_jpgs --raw-dir ./session_raws --session-root ./sessions` |
 | `resume`  | Resume an interrupted session            | `python run.py resume ./workspace/20250306_101500` |
 | `rerun`   | Re-run one step for one group            | `python run.py rerun ./workspace/20250306_101500 --group group_001 --step color` |
 | `status`  | Print the session state summary          | `python run.py status ./workspace/20250306_101500` |
 
 Notes:
-- `process` takes two positional arguments: the JPG input folder and the RAW folder
-  (pass an existing path; if it does not exist, RAW steps are skipped).
+- `process` takes the JPG input folder plus two optional named arguments:
+  `--raw-dir` (if omitted, RAW steps are skipped) and `--session-root` (a
+  `<YYYYMMDD_HHMMSS>` subfolder is created there and all session files are written
+  into it; if omitted, `pipeline.workspace` is used).
 - Valid `--step` values match the pipeline steps: `grouping`, `raw_to_jpg`,
-  `hdr_merge`, `ghost_application`, `stitch`, `geometry`, `crop`, `optics`, `color`,
-  `cleanup`.
+  `align`, `exif_restore`, `ghost_detection`, `hdr_merge`, `ghost_application`,
+  `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup`.
 
 ---
 
@@ -333,3 +338,49 @@ test/                    # unit + integration tests
 - Consider merging ghost-map creation and HDR result blending into one step.
 - Offer blended outputs across styles (e.g. 60% photographic / 40% adjusted) and
   sky-aware region-specific blending.
+
+
+## How to test the application during development
+
+You can test the singles steps one after the other by using the integration tests located in the `test/integration` directory.
+Each test corresponds to a specific step in the pipeline, allowing you to verify the functionality and correctness of individual components before running the full pipeline.
+
+The integration tests are designed to be run in sequence, reflecting the order of steps in the pipeline. This allows you to catch issues early and ensures that each step produces the expected output before proceeding to the next one.
+
+The first step is the grouping step, tested in `test/integration/test_grouper_integration.py`.
+
+The grouping integration test requires two parameters to be set:
+- input_folder: where the jpg files that need to be grouped are located.
+- output_folder: where the grouping output should be saved.
+
+The output of this integration test will consists of:
+- groups_001.json: contains the grouped images information in JSON format.
+- review.html: an HTML file for reviewing the grouped images.
+- state.json: a JSON file representing the current state of the session.
+
+The second step is the HDR processing step, that consists in multiple sub-steps:
+- raw_to_jpg: converts RAW images to JPG format.
+- aligner: aligns the images for HDR processing.
+- ghost_detector: detects ghosting artifacts in the images.
+- merger: merges the aligned images into an HDR image.
+- ghost_application: applies ghost removal to the merged HDR image.
+- exif_restore: restores the original EXIF metadata to the processed images.
+
+Each sub-step in the HDR processing step has its own integration test located in the `test/integration` directory, named accordingly (e.g., `test_raw_to_jpg_integration.py`, `test_aligner_integration.py`, etc.).
+
+The raw_to_jpg sub-step:
+- raw_dir: where the RAW images are located.
+- session_dir: where the current session data is stored.
+
+The output of this sub-step will consist of the converted JPG images in the specified output folder.
+
+### Run the whole process
+
+python run.py --config config/pipeline.yaml process C:/Temp/pipeline_tests/canon/original --raw-dir C:/Temp/pipeline_tests/canon/raw --session-root C:/Temp/pipeline_tests/output
+
+The arguments correspond to:
+- input_folder (required): the folder containing the original JPG images to be processed.
+- --raw-dir (optional): the folder containing the RAW images corresponding to the original JPGs.
+- --session-root (optional): the folder where the session subfolder with all intermediate results will be created.
+- --config (optional): the path to the pipeline configuration file. Must come before the `process` command. If omitted, defaults to `config/pipeline.yaml`.
+  

@@ -2,7 +2,7 @@
 Photo Pipeline — CLI entry point.
 
 Usage:
-    python run.py process <input_dir> [--config config/pipeline.yaml]
+    python run.py process <input_dir> [--raw-dir <raw_dir>] [--session-root <dir>]
     python run.py resume  <session_dir>
     python run.py rerun   <session_dir> --group <group_id> --step <step>
     python run.py status  <session_dir>
@@ -43,12 +43,18 @@ def cmd_process(args):
         logger.error(f"Input directory not found: {input_dir}")
         sys.exit(1)
 
-    raw_dir = Path(args.raw_dir).resolve()
-    if not raw_dir.exists():
-        raw_dir = ""
+    raw_dir = ""
+    if args.raw_dir:
+        raw_dir = Path(args.raw_dir).resolve()
+        if not raw_dir.exists():
+            logger.error(f"RAW directory not found: {raw_dir}")
+            sys.exit(1)
 
     config = load_config(Path(args.config))
-    workspace = Path(config.get("pipeline", {}).get("workspace", "./workspace"))
+    if args.session_root:
+        workspace = Path(args.session_root).resolve()
+    else:
+        workspace = Path(config.get("pipeline", {}).get("workspace", "./workspace"))
     output = Path(config.get("pipeline", {}).get("output", "./output"))
 
     state = SessionState(
@@ -57,6 +63,7 @@ def cmd_process(args):
     orchestrator = Orchestrator(state=state, config=config, output_dir=output)
 
     logger.info(f"Processing: {input_dir}")
+    logger.info(f"Session dir: {state.session_dir}")
     orchestrator.run()
 
 
@@ -122,7 +129,15 @@ def build_parser() -> argparse.ArgumentParser:
     # process
     p_process = sub.add_parser("process", help="Start a new pipeline session")
     p_process.add_argument("input_dir", help="Folder containing source photos")
-    p_process.add_argument("raw_dir", help="Folder containing raw photos")
+    p_process.add_argument(
+        "--raw-dir",
+        help="Folder containing RAW photos (RAW steps are skipped if omitted)",
+    )
+    p_process.add_argument(
+        "--session-root",
+        help="Folder where a timestamped session subfolder is created "
+        "(defaults to pipeline.workspace in the config)",
+    )
 
     # resume
     p_resume = sub.add_parser("resume", help="Resume an interrupted session")

@@ -8,6 +8,8 @@ Bridges the pure GhostDetector worker to the orchestrator and SessionState:
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 import cv2
 import numpy as np
 from pathlib import Path
@@ -27,12 +29,18 @@ logger = get_logger(__name__)
 GHOSTS_OUTPUT_SUBDIR = "ghosts"
 
 
-def run(state: SessionState, config: dict, log=None) -> Path | None:
+def run(
+    state: SessionState,
+    config: dict,
+    log=None,
+    group_ids: Collection[str] | None = None,
+) -> Path | None:
     """Run the ghost detection step for a session.
 
     :param SessionState state: Active session state
     :param dict config: Full pipeline configuration
     :param log: Optional logger
+    :param group_ids: Restrict processing to these groups (all groups if ``None``)
     :return: Path to ``ghosts.json``, or ``None`` if nothing to do
     :rtype: Path | None
     """
@@ -53,6 +61,8 @@ def run(state: SessionState, config: dict, log=None) -> Path | None:
 
     for group in alignments["groups"]:
         group_id = group["id"]
+        if group_ids is not None and group_id not in group_ids:
+            continue
         log.info("ghost_detection: processing %s", group_id)
 
         bracket_payloads = []
@@ -69,7 +79,7 @@ def run(state: SessionState, config: dict, log=None) -> Path | None:
                 if payload is not None:
                     bracket_payloads.append(payload)
         except Exception as exc:
-            state.step_failed(group_id, "hdr_merge", error=f"ghost detection failed: {exc}")
+            state.step_failed(group_id, "ghost_detection", error=f"ghost detection failed: {exc}")
             raise
 
         if not bracket_payloads:

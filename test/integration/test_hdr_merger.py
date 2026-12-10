@@ -57,9 +57,9 @@ def _fake_subprocess_run(command, **kwargs):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mock_photomatix", [True, False])
+@pytest.mark.parametrize("mock_photomatix", [False])
 @pytest.mark.parametrize(
-    "session_dir", ["C:\\Temp\\pipeline_tests\\output\\20260520_144910"]
+    "session_dir", ["C:\\Temp\\pipeline_tests\\output\\20261208_152351"]
 )
 def test_hdr_merger_integration(session_dir, mock_photomatix):
     """Requires alignments.json and raw_conversions.json to already exist

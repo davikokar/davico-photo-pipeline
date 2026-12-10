@@ -36,7 +36,7 @@ steps:
       dpp4dir: "" # optional to DPP4 executable directory, if empty "C:\Program Files\Canon\Digital Photo Professional 4" will be used on Windows
       jpeg_quality: 100
       format: "jpg"
-      timeout_sec_per_img: 180
+      timeout_sec_per_img: 600  # DPP4 observed taking up to ~7 min per CR3
       verbose: True
       raw_extensions: [".cr2", ".cr3"]
       recipes:
@@ -97,7 +97,7 @@ steps:
       use_scratch_disk: true  # values: true/false; maps to flag: -md 
 
       photographic:
-        xmp_settings: "..\\hdr\\photomatix_photographic_preset.xmp"    # path to .xmp for photographic/tone-compressor style
+        xmp_settings: "./hdr/photomatix_photographic_preset.xmp"    # path to .xmp for photographic/tone-compressor style
 
       # ── Fusion/Natural Adjusted params ───────────────────────────────────
       natural:

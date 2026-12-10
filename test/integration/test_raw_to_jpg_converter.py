@@ -21,7 +21,7 @@ logger = get_logger("integration_test")
 # )
 @pytest.mark.parametrize("raw_dir", ['c:\\Temp\\pipeline_tests\\canon\\raw'])
 @pytest.mark.parametrize(
-    "session_dir", ['c:\\Temp\\pipeline_tests\\output\\20260520_144910']
+    "session_dir", ['c:\\Temp\\pipeline_tests\\output\\20261208_152351']
 )
 def test_raw_to_jpg_conversion(raw_dir, session_dir):
     """

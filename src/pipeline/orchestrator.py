@@ -13,6 +13,8 @@ from pipeline.utils.logger import get_logger, step_logger
 
 logger = get_logger(__name__)
 
+HDR_GROUP_TYPES = ("hdr", "hdr+panorama")
+
 
 # ---------------------------------------------------------------------------
 # Review point helpers
@@ -29,20 +31,18 @@ def _ask(prompt: str, choices: list[str] = ["y", "n"]) -> str:
         print(f"  Please enter one of: {opts}")
 
 
-def _review_grouping(state: SessionState) -> bool:
-    """Show detected groups and ask for confirmation."""
+def _review_grouping(state: SessionState) -> str:
+    """Show the current groups and ask for confirmation. Returns 'y', 'n' or 'r'."""
     print("\n" + "─" * 60)
     print("REVIEW POINT — Grouping")
     print("─" * 60)
     for g in state.all_groups():
-        print(f"\n  {g['id']}  type={g['type']}")
+        print(f"\n  {g['id']}  type={g['type']}  source={g.get('capture_source')}")
         for f in g["files"]:
             print(f"    · {f}")
-    answer = _ask("Proceed with these groups?", ["y", "n", "edit"])
-    if answer == "edit":
-        print("  (Manual edit: modify workspace/state.json then re-run with `resume`)")
-        return False
-    return answer == "y"
+    print(f"\n  Review page: {state.session_dir / 'groups_review.html'}")
+    print("  To correct: export a new groups_NNN.json into the session dir, then answer 'r'.")
+    return _ask("Proceed with these groups? (y = continue, n = stop, r = reload)", ["y", "n", "r"])
 
 
 def _review_hdr(state: SessionState) -> bool:
@@ -124,12 +124,10 @@ class Orchestrator:
         # STEP: grouping (special — produces the groups themselves)
         if not self._grouping_done():
             self._run_grouping()
-            if not _review_grouping(self.state):
-                self.logger.warning("User aborted after grouping review")
-                return
 
-        # Reload groups from most recent JSON (picks up manual edits via HTML tool)
-        self._reload_groups_from_json()
+        if not self.state.grouping_confirmed and not self._confirm_grouping():
+            self.logger.warning("User stopped after grouping review — use `resume` to continue")
+            return
 
         # Process each group through the remaining steps
         for group in self.state.all_groups():
@@ -175,9 +173,29 @@ class Orchestrator:
     def _grouping_done(self) -> bool:
         return len(self.state.all_groups()) > 0
 
+    def _confirm_grouping(self) -> bool:
+        """Loop on the grouping review until the user confirms or stops."""
+        while True:
+            # Picks up a corrected groups_NNN.json exported from the HTML page
+            self._reload_groups_from_json()
+            answer = _review_grouping(self.state)
+            if answer == "y":
+                self.state.confirm_grouping()
+                return True
+            if answer == "n":
+                return False
+
     def _process_group(self, group: dict):
-        """Run RAW conversion, HDR merge, and stitch steps for a group."""
-        for step in ["raw_to_jpg", "hdr_merge", "ghost_application", "stitch"]:
+        """Run RAW conversion, HDR preparation, HDR merge, and stitch steps for a group."""
+        for step in [
+            "raw_to_jpg",
+            "align",
+            "exif_restore",
+            "ghost_detection",
+            "hdr_merge",
+            "ghost_application",
+            "stitch",
+        ]:
             self._dispatch_step(group, step)
 
     def _process_group_post_hdr(self, group: dict):
@@ -205,6 +223,9 @@ class Orchestrator:
 
         try:
             output = handler(group, log)
+            if self.state.get_step_status(group["id"], step) == StepStatus.SKIPPED:
+                log.info("Skipped")
+                return
             self.state.step_done(group["id"], step, output=output)
             log.info(f"Done → {output}")
         except Exception as e:
@@ -263,10 +284,77 @@ class Orchestrator:
             )
             # Preserve bracket structure for HDR step
             self.state._state["groups"][g["id"]]["brackets"] = g.get("brackets", [])
+            self.state._state["groups"][g["id"]]["steps"]["grouping"]["status"] = StepStatus.DONE
         self.state.save()
+
+    def _prerequisite_done(self, group: dict, step: str, prerequisite: str) -> bool:
+        """Skip `step` for the group unless `prerequisite` completed."""
+        if self.state.get_step_status(group["id"], prerequisite) == StepStatus.DONE:
+            return True
+        self.state.step_skip(group["id"], step, reason=f"{prerequisite} not done")
+        return False
+
+    def _run_align(self, group: dict, log) -> str | None:
+        """Align terrestrial HDR brackets that have RAW conversions."""
+        if group.get("capture_source") == "aerial":
+            self.state.step_skip(
+                group["id"], "align", reason="aerial group — alignment left to HDR merge"
+            )
+            return None
+        if group["type"] not in HDR_GROUP_TYPES:
+            self.state.step_skip(group["id"], "align", reason="not an HDR group")
+            return None
+        if not self._prerequisite_done(group, "align", "raw_to_jpg"):
+            return None
+
+        from pipeline.steps.hdr.aligner import adapter as aligner_adapter
+
+        result = aligner_adapter.run(
+            self.state, self.config, log=log, group_ids={group["id"]}
+        )
+        if result is None:
+            self.state.step_skip(group["id"], "align", reason="nothing to align")
+            return None
+        return str(result)
+
+    def _run_exif_restore(self, group: dict, log) -> str | None:
+        """Copy EXIF from source images onto aligned images (cv2 strips it)."""
+        if not self._prerequisite_done(group, "exif_restore", "align"):
+            return None
+
+        from pipeline.steps.hdr.exif_restore.adapter import run_group
+
+        result = run_group(
+            group_id=group["id"],
+            session_dir=self.state.session_dir,
+            config=self.config,
+            log=log,
+        )
+        return str(result) if result else None
+
+    def _run_ghost_detection(self, group: dict, log) -> str | None:
+        """Build ghost masks from the aligned bracket."""
+        if not self._prerequisite_done(group, "ghost_detection", "align"):
+            return None
+
+        from pipeline.steps.hdr.ghost_detector import adapter as ghost_adapter
+
+        result = ghost_adapter.run(
+            self.state, self.config, log=log, group_ids={group["id"]}
+        )
+        if result is None:
+            self.state.step_skip(
+                group["id"], "ghost_detection", reason="no ghost masks produced"
+            )
+            return None
+        return str(result)
 
     def _run_hdr_merge(self, group: dict, log) -> str | None:
         """Merge HDR exposures using PhotomatixCL."""
+        if group["type"] not in HDR_GROUP_TYPES:
+            self.state.step_skip(group["id"], "hdr_merge", reason="not an HDR group")
+            return None
+
         from pipeline.steps.hdr.merger.adapter import run_group
 
         result = run_group(
@@ -285,28 +373,21 @@ class Orchestrator:
             )
             return None
 
-        from pipeline.steps.hdr.raw_to_jpg.converter import (
-            convert_group_from_groups_json,
-        )
+        from pipeline.steps.hdr.raw_to_jpg import adapter as raw_to_jpg_adapter
 
-        try:
-            return str(
-                convert_group_from_groups_json(
-                    session_dir=self.state.session_dir,
-                    group_id=group["id"],
-                    config=self.config,
-                    log=log,
-                )
-            )
-        except FileNotFoundError as exc:
-            self.state.step_skip(group["id"], "raw_to_jpg", reason=str(exc))
+        result = raw_to_jpg_adapter.run(
+            self.state, self.config, log=log, group_ids={group["id"]}
+        )
+        if result is None:
+            self.state.step_skip(group["id"], "raw_to_jpg", reason="no RAW conversions")
             return None
-        except ValueError as exc:
-            self.state.step_skip(group["id"], "raw_to_jpg", reason=str(exc))
-            return None
+        return str(result)
 
     def _run_ghost_application(self, group: dict, log) -> str | None:
         """Apply ghost masks to blend HDR merge results."""
+        if not self._prerequisite_done(group, "ghost_application", "ghost_detection"):
+            return None
+
         from pipeline.steps.hdr.ghost_application.adapter import run_group
 
         result = run_group(

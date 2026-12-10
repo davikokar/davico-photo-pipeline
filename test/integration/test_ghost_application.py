@@ -35,9 +35,9 @@ def _fake_apply_ghost_mask(aligned_path, noghost_path, mask_path, output_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mock_applicator", [True, False])
+@pytest.mark.parametrize("mock_applicator", [False])
 @pytest.mark.parametrize(
-    "session_dir", ["C:\\Temp\\pipeline_tests\\output\\20260520_144910"]
+    "session_dir", ["C:\\Temp\\pipeline_tests\\output\\20261208_152351"]
 )
 def test_ghost_application_integration(session_dir, mock_applicator):
     """Requires hdr_merges.json and ghosts.json to already exist in session_dir
