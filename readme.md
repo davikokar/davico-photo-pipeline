@@ -7,7 +7,7 @@ mixed **aerial (DJI)** and **terrestrial (Canon)** shoots.
 Given a folder of photos, the pipeline detects how the shots relate to each other
 (single, HDR bracket, panorama, or HDR-within-panorama), then drives them through
 RAW conversion, alignment, ghost detection, HDR merging, ghost application,
-panorama stitching and final finishing (geometry, crop, optics, color, cleanup).
+sensor dust removal, panorama stitching and final finishing (geometry, crop, optics, color, cleanup).
 
 The pipeline is **session-based** and **resumable**: every step records its status in
 `state.json`, so an interrupted run can be resumed and any single step can be
@@ -88,6 +88,7 @@ exif_restore        (groups that were aligned)
 ghost_detection     (terrestrial HDR + RAW available)
 hdr_merge           (HDR groups only)
 ghost_application   (HDR groups with a ghost map)
+dust_removal        (groups with HDR merge outputs)
 stitch              (panorama groups only)
   └─ human review (post-HDR)
 geometry → crop → optics → color → cleanup
@@ -155,7 +156,21 @@ By default three styles are generated per group: **natural**, **realistic** and
 
 Blends the "normal" and "noghost" merges using the ghost map produced in step 3.
 
-### 6. Stitching & finishing
+### 6. Dust removal
+
+> Scaffolding only — detection currently reports no spots and removal is not
+> implemented yet.
+
+Detects (and optionally removes) spots caused by dust on the camera sensor. Runs
+after the HDR step on the final HDR outputs of each group: the ghost-applied images
+when available, otherwise the `aligned_originals` / `originals` merges. It runs
+before stitching so spots are handled per frame.
+
+Results are written to `dust_spots.json` (detected spots per image). With
+`steps.dust_removal.remove: true`, retouched copies are written to
+`dust_removed/<group_id>/`.
+
+### 7. Stitching & finishing
 
 Panorama groups are stitched (Hugin/OpenCV), followed by `geometry`, `crop`,
 `optics`, `color` and `cleanup` finishing steps before the final review point.
@@ -213,7 +228,7 @@ Notes:
   into it; if omitted, `pipeline.workspace` is used).
 - Valid `--step` values match the pipeline steps: `grouping`, `raw_to_jpg`,
   `align`, `exif_restore`, `ghost_detection`, `hdr_merge`, `ghost_application`,
-  `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup`.
+  `dust_removal`, `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup`.
 
 ---
 
@@ -231,6 +246,8 @@ Key sections:
   tuning (thresholds, SSIM scales, chroma weighting, clipping).
 - `steps.hdr.merging` — Photomatix executable, styles to generate, ghost thresholds
   and per-style tone parameters.
+- `steps.dust_removal` — enable/disable the step and choose detect-only or
+  detect + remove (`remove`).
 - `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup` — finishing options.
 - `notifications`, `review_points` — completion notifications and which review
   checkpoints are active.
@@ -319,6 +336,7 @@ src/
       grouping/          # detection, HTML review, IO
       hdr/               # raw_to_jpg, aligner, ghost_detector, merger,
                          # ghost_application, exif_restore
+      dust_removal/      # sensor dust detection/removal, IO
     utils/               # exif, logging
 docs/json_examples/      # sample group JSON per step
 test/                    # unit + integration tests
@@ -373,6 +391,13 @@ The raw_to_jpg sub-step:
 - session_dir: where the current session data is stored.
 
 The output of this sub-step will consist of the converted JPG images in the specified output folder.
+
+The third step is the dust removal step, tested in `test/integration/test_dust_removal.py`.
+It requires `session_dir` to point to a session where `hdr_merges.json` (and optionally
+`ghost_applications.json`) already exist. With `mock_workers=True` the detection and
+removal logic is mocked, so the JSON output and file layout can be tested before the
+real implementation exists. The output consists of `dust_spots.json` and, when
+`remove` is enabled, the retouched images in `dust_removed/<group_id>/`.
 
 ### Run the whole process
 

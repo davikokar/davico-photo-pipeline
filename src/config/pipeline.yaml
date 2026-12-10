@@ -121,7 +121,9 @@ steps:
         shadows:          0.0   # -2s  range   0 to +10
         white_point:      0.0   # -2w  range   0 to +10
 
-
+  dust_removal:
+    enabled: true              # set to false to skip the step
+    remove: false              # false = detect only (report in dust_spots.json); true = also retouch spots
 
 
   stitch:
