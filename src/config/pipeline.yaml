@@ -121,7 +121,25 @@ steps:
         shadows:          0.0   # -2s  range   0 to +10
         white_point:      0.0   # -2w  range   0 to +10
 
-
+  sensor_dust:
+    dust_detection:
+      enabled: true
+      capture_sources: [terrestrial]   # fixed-lens aerial (DJI) cameras do not collect sensor dust
+      model_path: "../models/klarsky/klarsky_dust_spot_detector_experimental.pt"  # KlarSky, AGPL-3.0
+      confidence: 0.20                 # minimum model confidence for a detection
+      # imgsz = longest side the image is resized to before inference. The model finds spots
+      # that end up ~10-25 px wide, so larger spots need a smaller imgsz. Each listed size
+      # is run and the detections are merged.
+      default_imgsz: [1920, 2560]      # used (with a warning) for cameras not listed below
+      cameras:                         # keyed by EXIF Model
+        "Canon EOS 5D Mark III":
+          imgsz: [1920, 2560]
+        "Canon EOS 6D":
+          imgsz: [1920, 2560]
+        "Canon EOS 60D":
+          imgsz: [1920, 2560]
+        "Canon EOS R5":
+          imgsz: [1920, 2560]
 
 
   stitch:

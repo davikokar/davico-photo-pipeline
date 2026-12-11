@@ -7,7 +7,7 @@ mixed **aerial (DJI)** and **terrestrial (Canon)** shoots.
 Given a folder of photos, the pipeline detects how the shots relate to each other
 (single, HDR bracket, panorama, or HDR-within-panorama), then drives them through
 RAW conversion, alignment, ghost detection, HDR merging, ghost application,
-panorama stitching and final finishing (geometry, crop, optics, color, cleanup).
+sensor dust detection, panorama stitching and final finishing (geometry, crop, optics, color, cleanup).
 
 The pipeline is **session-based** and **resumable**: every step records its status in
 `state.json`, so an interrupted run can be resumed and any single step can be
@@ -88,6 +88,7 @@ exif_restore        (groups that were aligned)
 ghost_detection     (terrestrial HDR + RAW available)
 hdr_merge           (HDR groups only)
 ghost_application   (HDR groups with a ghost map)
+sensor_dust         (terrestrial groups; dust detection on reference images)
 stitch              (panorama groups only)
   └─ human review (post-HDR)
 geometry → crop → optics → color → cleanup
@@ -155,7 +156,31 @@ By default three styles are generated per group: **natural**, **realistic** and
 
 Blends the "normal" and "noghost" merges using the ghost map produced in step 3.
 
-### 6. Stitching & finishing
+### 6. Sensor dust
+
+Detects spots caused by dust on the camera sensor (interchangeable-lens cameras;
+aerial groups are skipped via `capture_sources`). Removal is not implemented yet.
+
+Detection runs on the **reference images**: the reference shot of each HDR bracket,
+and every shot of single and panorama groups. The reference shot is never warped by
+alignment, so spot coordinates are also valid on the HDR outputs.
+
+The detector is the [KlarSky](https://huggingface.co/fujiba/klarsky-dust-spot-detector-experimental)
+model (fine-tuned YOLOv8, AGPL-3.0), bundled in `src/models/klarsky/`. It only
+recognises spots that are roughly 10–25 px wide in its input, so each image is analysed
+at the inference sizes (`imgsz`) configured for its camera model, and the detections are
+merged.
+
+Outputs in the session directory:
+
+- `dust_detection.json` — per group and image: camera, `imgsz`, and the spots (centre,
+  size, confidence, which `imgsz` found them, review status).
+- `dust_detection/` — one overlay per image (numbered circles) and, in `crops/`, one
+  crop per spot: original on the left, contrast-stretched on the right.
+- `dust_detection.html` — review page: mark each spot as dust / not dust and export
+  `dust_detection_NNN.json` into the session directory.
+
+### 7. Stitching & finishing
 
 Panorama groups are stitched (Hugin/OpenCV), followed by `geometry`, `crop`,
 `optics`, `color` and `cleanup` finishing steps before the final review point.
@@ -213,7 +238,7 @@ Notes:
   into it; if omitted, `pipeline.workspace` is used).
 - Valid `--step` values match the pipeline steps: `grouping`, `raw_to_jpg`,
   `align`, `exif_restore`, `ghost_detection`, `hdr_merge`, `ghost_application`,
-  `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup`.
+  `sensor_dust`, `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup`.
 
 ---
 
@@ -231,6 +256,9 @@ Key sections:
   tuning (thresholds, SSIM scales, chroma weighting, clipping).
 - `steps.hdr.merging` — Photomatix executable, styles to generate, ghost thresholds
   and per-style tone parameters.
+- `steps.sensor_dust.dust_detection` — enable/disable, capture sources to analyse,
+  model path, confidence threshold, and the inference sizes (`imgsz`) per camera model
+  (`cameras`, keyed by EXIF model; `default_imgsz` for unlisted cameras).
 - `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup` — finishing options.
 - `notifications`, `review_points` — completion notifications and which review
   checkpoints are active.
@@ -319,7 +347,11 @@ src/
       grouping/          # detection, HTML review, IO
       hdr/               # raw_to_jpg, aligner, ghost_detector, merger,
                          # ghost_application, exif_restore
+      sensor_dust/
+        dust_detection/  # KlarSky detector, IO, review HTML
+        dust_removal/    # spot retouching (not implemented yet)
     utils/               # exif, logging
+  models/klarsky/        # bundled KlarSky weights + licence (AGPL-3.0)
 docs/json_examples/      # sample group JSON per step
 test/                    # unit + integration tests
 ```
@@ -374,6 +406,12 @@ The raw_to_jpg sub-step:
 
 The output of this sub-step will consist of the converted JPG images in the specified output folder.
 
+The third step is the sensor dust step, tested in `test/integration/test_sensor_dust_detection.py`.
+It requires `session_dir` to point to a session with a `groups_NNN.json` whose `input_dir`
+still contains the JPGs. It runs the real model by default; with `mock_detector=True` the
+inference is replaced by one fake spot per image. The output consists of
+`dust_detection.json`, `dust_detection.html` and the overlays and crops in `dust_detection/`.
+
 ### Run the whole process
 
 python run.py --config config/pipeline.yaml process C:/Temp/pipeline_tests/canon/original --raw-dir C:/Temp/pipeline_tests/canon/raw --session-root C:/Temp/pipeline_tests/output
@@ -384,3 +422,32 @@ The arguments correspond to:
 - --session-root (optional): the folder where the session subfolder with all intermediate results will be created.
 - --config (optional): the path to the pipeline configuration file. Must come before the `process` command. If omitted, defaults to `config/pipeline.yaml`.
   
+## Klarsky Dust Spot Detector Spike
+
+The KlarSky dust spot detector spike is a standalone test for evaluating the dust spot detection model on images with known dust spots.
+
+- `klarsky_spike.py` downloads the weights from Hugging Face and runs two modes:
+  - `full`: the standard YOLO run, with the whole image shrunk to 640 px.
+  - `tiled`: the image is cut into overlapping full-resolution tiles and duplicate detections are merged. This tests whether small spots get lost in the downscale.
+- For each image and mode it writes:
+  - an overlay (red boxes are detections, green circles are known spots);
+  - enlarged crops of each detection;
+  - a JSON file with the detections.
+- `requirements.txt` lists the extra packages.
+
+To compare against your known spots, pass a `--truth` file giving each image's spot centres in pixels:
+
+```json
+{"IMG_0001.JPG": [[1520, 830], [4012, 2210]]}
+```
+
+The JSON then shows how many known spots were found, which were missed, and how many detections matched no known spot.
+
+Use a separate virtual environment so the pipeline's environment stays clean:
+
+```bash
+cd spikes/klarsky_dust_detector
+python -m venv .venv && source .venv/Scripts/activate
+pip install -r requirements.txt
+python klarsky_spike.py C:/path/to/IMG_0001.JPG --truth truth.json --mode both --output-dir ./out --imgsz 2560
+```

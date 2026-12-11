@@ -186,7 +186,7 @@ class Orchestrator:
                 return False
 
     def _process_group(self, group: dict):
-        """Run RAW conversion, HDR preparation, HDR merge, and stitch steps for a group."""
+        """Run RAW conversion, HDR preparation, HDR merge, sensor dust and stitch steps for a group."""
         for step in [
             "raw_to_jpg",
             "align",
@@ -194,6 +194,7 @@ class Orchestrator:
             "ghost_detection",
             "hdr_merge",
             "ghost_application",
+            "sensor_dust",
             "stitch",
         ]:
             self._dispatch_step(group, step)
@@ -397,6 +398,30 @@ class Orchestrator:
             log=log,
         )
         return str(result) if result else None
+
+    def _run_sensor_dust(self, group: dict, log) -> str | None:
+        """Detect sensor dust spots on the group's reference images."""
+        params = self.config.get("steps", {}).get("sensor_dust", {}).get("dust_detection", {})
+        if not params.get("enabled", True):
+            self.state.step_skip(group["id"], "sensor_dust", reason="disabled in config")
+            return None
+        source = group.get("capture_source", "terrestrial")
+        if source not in params.get("capture_sources", ["terrestrial"]):
+            self.state.step_skip(group["id"], "sensor_dust", reason=f"{source} group — not in capture_sources")
+            return None
+
+        from pipeline.steps.sensor_dust.dust_detection.adapter import run_group
+
+        result = run_group(
+            group_id=group["id"],
+            session_dir=self.state.session_dir,
+            config=self.config,
+            log=log,
+        )
+        if result is None:
+            self.state.step_skip(group["id"], "sensor_dust", reason="no images analysed")
+            return None
+        return str(result)
 
     def _run_stitch(self, group: dict, log) -> str | None:
         """Stitch panoramic sequence."""
