@@ -14,9 +14,9 @@ def remove_dust_spots(
     """Retouch the given dust spots and write the cleaned image.
 
     :param Path image_path: Source image
-    :param list[dict] spots: Spots returned by ``detect_dust_spots``
+    :param list[dict] spots: Confirmed spots from the reviewed ``dust_detection_NNN.json``
     :param Path output_path: Where to write the cleaned image
-    :param dict params: ``steps.dust_removal`` configuration section
+    :param dict params: ``steps.sensor_dust.dust_removal`` configuration section
     :return: The output path
     """
     raise NotImplementedError("Dust spot removal is not implemented yet")
