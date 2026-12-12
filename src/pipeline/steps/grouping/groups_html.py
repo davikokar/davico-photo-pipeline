@@ -733,6 +733,10 @@ function exportJSON() {{
     toast('No groups to export', 'err');
     return;
   }}
+  // Brackets may have been moved/split: re-index by position
+  toExport.forEach(g => {{
+    g.brackets = g.brackets.map((b, i) => Object.assign({{ index: i }}, b, {{ index: i }}));
+  }});
 
   const payload = {{
     version:      2,

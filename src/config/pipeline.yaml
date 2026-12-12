@@ -121,6 +121,31 @@ steps:
         shadows:          0.0   # -2s  range   0 to +10
         white_point:      0.0   # -2w  range   0 to +10
 
+    hdr_results_mixer:
+      enabled: true
+      jpeg_quality: 100
+      preview_width: 1600        # px width of the previews shown in hdr_mix_review.html
+      # Which result to use for each style, in order of preference.
+      # deghosted = ghost_application output; the others are hdr_merge source sets.
+      source_priority: [deghosted, aligned_originals, noghost, originals]
+      # Default opacity stack, bottom -> top, in %. sky defaults to ground when omitted.
+      # The bottom layer is the opaque base and must be 100/100. Opacities can be
+      # adjusted per image in hdr_mix_review.html before mixing.
+      stack:
+        - { style: photographic, ground: 100, sky: 100 }
+        - { style: natural,      ground: 50,  sky: 60 }
+        - { style: realistic,    ground: 20,  sky: 20 }
+      sky_detection:
+        method: hybrid           # hybrid (SegFormer + guided filter) | luminance (heuristic) | none (all ground)
+        model: nvidia/segformer-b2-finetuned-ade-512-512  # HF hub id, or local dir relative to this file
+        device: auto             # auto | cpu | cuda
+        inference_width: 1024    # px width the image is downscaled to for detection
+        guided_filter_radius: 16 # full-res px; snaps the mask to real edges (0 = off)
+        guided_filter_eps: 0.001 # lower = follows edges more tightly
+        feather_px: 25           # Gaussian sigma for the sky/ground transition (0 = off)
+        min_sky_fraction: 0.005  # below this the image is treated as having no sky
+        luminance_texture_max: 0.04  # luminance method only: max local std-dev for sky pixels
+
   sensor_dust:
     dust_detection:
       enabled: true

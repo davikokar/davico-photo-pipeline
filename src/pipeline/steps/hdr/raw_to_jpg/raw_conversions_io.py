@@ -41,13 +41,14 @@ def build_group_payload(
         "id": group["id"],
         "type": group["type"],
         "brackets": [
-            _build_bracket_payload(shots, requests, session_dir)
-            for shots, requests in requests_per_bracket
+            _build_bracket_payload(bracket_index, shots, requests, session_dir)
+            for bracket_index, (shots, requests) in enumerate(requests_per_bracket)
         ],
     }
 
 
 def _build_bracket_payload(
+    bracket_index: int,
     normalized_shots: list[dict],
     requests: list[ConversionRequest],
     session_dir: Path,
@@ -67,6 +68,7 @@ def _build_bracket_payload(
         )
 
     return {
+        "index": bracket_index,
         "source": [
             {
                 "filename": shot["filename"],

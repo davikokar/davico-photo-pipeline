@@ -434,6 +434,24 @@ def test_capture_source_in_json():
     logger.info("✅ test_capture_source_in_json passed")
 
 
+def test_bracket_index_in_json(tmp_path):
+    """Brackets get a positional index on save, and are re-indexed on load."""
+    import json
+
+    from pipeline.steps.grouping.groups_io import load_latest_groups_json, panorama_groups_to_json
+
+    shots = [make_shot(f"IMG_{i:03d}.jpg", t=i * 5, ev=0, focal=24) for i in range(3)]
+    groups = _form_panorama_groups(_form_brackets(shots, MAX_HDR_GAP), MAX_PANO_GAP, FOCAL_LENGTH_TOLERANCE)
+    json_data = panorama_groups_to_json(groups, Path("/fake"))
+    assert [b["index"] for b in json_data[0]["brackets"]] == [0, 1, 2]
+
+    # Hand-edited file: missing and stale indices
+    edited = {"version": 2, "groups": [{"id": "group_001", "brackets": [{"shots": []}, {"index": 0, "shots": []}]}]}
+    (tmp_path / "groups_001.json").write_text(json.dumps(edited), encoding="utf-8")
+    loaded = load_latest_groups_json(tmp_path)
+    assert [b["index"] for b in loaded["groups"][0]["brackets"]] == [0, 1]
+
+
 if __name__ == "__main__":
     tests = [
         test_single,

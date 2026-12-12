@@ -77,8 +77,9 @@ def run(
 
         bracket_payloads = []
         try:
-            for bracket in group.get("brackets", []):
+            for bracket_index, bracket in enumerate(group.get("brackets", [])):
                 payload = _process_bracket(
+                    bracket_index=bracket_index,
                     bracket=bracket,
                     session_dir=session_dir,
                     input_dir=input_dir,
@@ -121,6 +122,7 @@ def run(
 
 
 def _process_bracket(
+    bracket_index: int,
     bracket: dict,
     session_dir: Path,
     input_dir: Path,
@@ -135,8 +137,8 @@ def _process_bracket(
     source = bracket.get("source", [])
 
     log.info(
-        "alignment: bracket %s — shots=%d, normalized=%d, source=%d",
-        bracket.get("index", "?"), len(shots), len(normalized), len(source),
+        "alignment: bracket %d — shots=%d, normalized=%d, source=%d",
+        bracket_index, len(shots), len(normalized), len(source),
     )
 
     if not shots:
@@ -150,7 +152,7 @@ def _process_bracket(
     if reference_entry is None:
         log.info(
             "alignment: bracket %d has no reference shot — skipping",
-            bracket.get("index", -1),
+            bracket_index,
         )
         return None
 
@@ -163,7 +165,7 @@ def _process_bracket(
     if not originals or not normalized:
         log.info(
             "alignment: bracket %d has no non-reference shots to align — skipping",
-            bracket.get("index", -1),
+            bracket_index,
         )
         return None
 
@@ -259,7 +261,7 @@ def _process_bracket(
     }
 
     return build_bracket_payload(
-        bracket_index=int(bracket.get("index", 0)),
+        bracket_index=bracket_index,
         reference=reference_payload,
         aligned_originals=aligned_originals_payload,
         aligned_normalized=aligned_normalized_payload,

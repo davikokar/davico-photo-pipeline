@@ -24,6 +24,7 @@ JSON format
       "capture_source": "terrestrial",
       "brackets": [
         {
+          "index": 0,
           "shots": [
             {"filename": "IMG_001.jpg", "ev": -2.0, "shutter": 0.001},
             {"filename": "IMG_002.jpg", "ev":  0.0, "shutter": 0.004},
@@ -126,6 +127,7 @@ def load_latest_groups_json(session_dir: Path) -> dict | None:
         data = json.load(f)
 
     _validate(data)
+    _normalize_bracket_indices(data)
     return data
 
 
@@ -151,6 +153,15 @@ def _validate(data: dict):
         raise ValueError("groups_json: missing or invalid 'groups' field")
 
 
+def _normalize_bracket_indices(data: dict):
+    """Set each bracket's ``index`` to its position (older or hand-edited files may lack it)."""
+    for group in data["groups"]:
+        group["brackets"] = [
+            {"index": i, **{k: v for k, v in bracket.items() if k != "index"}}
+            for i, bracket in enumerate(group.get("brackets", []))
+        ]
+
+
 # ---------------------------------------------------------------------------
 # Convert between PanoramaGroup objects and JSON dicts
 # ---------------------------------------------------------------------------
@@ -171,7 +182,7 @@ def panorama_groups_to_json(pano_groups: list, input_dir: Path) -> list[dict]:
     for i, pg in enumerate(pano_groups):
         group_id = f"group_{i + 1:03d}"
         brackets = []
-        for bracket in pg.brackets:
+        for bracket_index, bracket in enumerate(pg.brackets):
             shots = []
             offsets = bracket.step_offsets
             for shot, offset_info in zip(bracket.shots, offsets):
@@ -183,7 +194,7 @@ def panorama_groups_to_json(pano_groups: list, input_dir: Path) -> list[dict]:
                     "reference_shot": offset_info["reference_shot"],
                 }
                 shots.append(shot_dict)
-            brackets.append({"shots": shots})
+            brackets.append({"index": bracket_index, "shots": shots})
 
         groups_data.append(
             {

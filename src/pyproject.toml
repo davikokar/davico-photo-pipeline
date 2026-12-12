@@ -19,6 +19,7 @@ dependencies = [
   "lensfunpy>=1.13",
   "scikit-image>=0.26.0",
   "ultralytics>=8.3",
+  "transformers>=4.46",
 ]
 
 [dependency-groups]
