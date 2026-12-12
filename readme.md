@@ -88,6 +88,9 @@ exif_restore        (groups that were aligned)
 ghost_detection     (terrestrial HDR + RAW available)
 hdr_merge           (HDR groups only)
 ghost_application   (HDR groups with a ghost map)
+hdr_mix_prepare     (HDR groups; sky detection + previews for the mix review)
+  └─ human review (hdr_mix_review.html: ground/sky opacity per style, per image)
+hdr_results_mixer   (HDR groups; blends styles with the reviewed opacities)
 sensor_dust         (terrestrial groups; dust detection on reference images)
 stitch              (panorama groups only)
   └─ human review (post-HDR)
@@ -197,6 +200,7 @@ Each processing stage augments the versioned group JSON. An HDR group looks like
   "type": "hdr",
   "brackets": [
     {
+      "index": 0,
       "shots": [
         { "filename": "0H8A4495.JPG", "ev": 13.88, "shutter": 0.008,  "step_offset":  0, "reference_shot": true  },
         { "filename": "0H8A4496.JPG", "ev": 15.88, "shutter": 0.002,  "step_offset": -2, "reference_shot": false },
@@ -238,7 +242,7 @@ Notes:
   into it; if omitted, `pipeline.workspace` is used).
 - Valid `--step` values match the pipeline steps: `grouping`, `raw_to_jpg`,
   `align`, `exif_restore`, `ghost_detection`, `hdr_merge`, `ghost_application`,
-  `sensor_dust`, `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup`.
+  `hdr_mix_prepare`, `hdr_results_mixer`, `sensor_dust`, `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup`.
 
 ---
 
@@ -256,6 +260,9 @@ Key sections:
   tuning (thresholds, SSIM scales, chroma weighting, clipping).
 - `steps.hdr.merging` — Photomatix executable, styles to generate, ghost thresholds
   and per-style tone parameters.
+- `steps.hdr.hdr_results_mixer` — default opacity stack (ground/sky % per style),
+  source preference, preview size and sky detection (`hybrid` SegFormer + guided
+  filter, `luminance`, `none`).
 - `steps.sensor_dust.dust_detection` — enable/disable, capture sources to analyse,
   model path, confidence threshold, and the inference sizes (`imgsz`) per camera model
   (`cameras`, keyed by EXIF model; `default_imgsz` for unlisted cameras).
@@ -396,6 +403,7 @@ The second step is the HDR processing step, that consists in multiple sub-steps:
 - ghost_detector: detects ghosting artifacts in the images.
 - merger: merges the aligned images into an HDR image.
 - ghost_application: applies ghost removal to the merged HDR image.
+- hdr_mix_prepare: prepares HDR groups for mixing, including sky detection and generating previews for human review.
 - exif_restore: restores the original EXIF metadata to the processed images.
 
 Each sub-step in the HDR processing step has its own integration test located in the `test/integration` directory, named accordingly (e.g., `test_raw_to_jpg_integration.py`, `test_aligner_integration.py`, etc.).

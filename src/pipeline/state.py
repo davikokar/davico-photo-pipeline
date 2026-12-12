@@ -52,6 +52,8 @@ PIPELINE_STEPS = [
     "ghost_detection",
     "hdr_merge",
     "ghost_application",
+    "hdr_mix_prepare",
+    "hdr_results_mixer",
     "sensor_dust",
     "stitch",
     "geometry",

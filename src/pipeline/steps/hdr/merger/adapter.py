@@ -160,7 +160,7 @@ def _process_raw_group(
     rc_brackets = raw_conversions_group.get("brackets", [])
     bracket_payloads = []
 
-    for rc_index, align_bracket in enumerate(alignments_group.get("brackets", [])):
+    for align_bracket in alignments_group.get("brackets", []):
         bracket_index = align_bracket.get("index", 0)
         reference = align_bracket["reference"]
         merge_entries: list[dict] = []
@@ -187,9 +187,10 @@ def _process_raw_group(
             )
 
         # Set 2: noghost images + reference
+        # Aligned brackets can be a subset of the converted ones, so look up by index
         rc_bracket = (
-            rc_brackets[rc_index]
-            if rc_index < len(rc_brackets)
+            rc_brackets[bracket_index]
+            if bracket_index < len(rc_brackets)
             else None
         )
         if rc_bracket is not None:

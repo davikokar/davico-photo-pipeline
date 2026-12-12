@@ -133,7 +133,14 @@ class Orchestrator:
         for group in self.state.all_groups():
             self._process_group(group)
 
-        # HDR review point (after all groups have done hdr_merge)
+        if self._hdr_mix_pending() and not self._confirm_hdr_mix():
+            self.logger.warning("User stopped at HDR mix review — use `resume` to continue")
+            return
+
+        for group in self.state.all_groups():
+            self._process_group_after_mix_review(group)
+
+        # HDR review point
         if not _review_hdr(self.state):
             self.logger.warning("User aborted after HDR review")
             return
@@ -186,7 +193,7 @@ class Orchestrator:
                 return False
 
     def _process_group(self, group: dict):
-        """Run RAW conversion, HDR preparation, HDR merge, sensor dust and stitch steps for a group."""
+        """Run RAW conversion, HDR preparation, HDR merge and mix preparation for a group."""
         for step in [
             "raw_to_jpg",
             "align",
@@ -194,10 +201,42 @@ class Orchestrator:
             "ghost_detection",
             "hdr_merge",
             "ghost_application",
-            "sensor_dust",
-            "stitch",
+            "hdr_mix_prepare",
         ]:
             self._dispatch_step(group, step)
+
+    def _process_group_after_mix_review(self, group: dict):
+        """Run the HDR mix, sensor dust and stitch steps for a group."""
+        for step in ["hdr_results_mixer", "sensor_dust", "stitch"]:
+            self._dispatch_step(group, step)
+
+    def _hdr_mix_pending(self) -> bool:
+        """True if some group is prepared for mixing but not mixed yet."""
+        return any(
+            self.state.get_step_status(g["id"], "hdr_mix_prepare") == StepStatus.DONE
+            and self.state.get_step_status(g["id"], "hdr_results_mixer") != StepStatus.DONE
+            for g in self.state.all_groups()
+        )
+
+    def _confirm_hdr_mix(self) -> bool:
+        """Loop on the HDR mix review until the user confirms or stops."""
+        from pipeline.steps.hdr.hdr_results_mixer.adapter import REVIEW_HTML_FILENAME
+        from pipeline.steps.hdr.hdr_results_mixer.mix_settings_io import (
+            HDR_MIX_SETTINGS_FILENAME,
+            load_mix_settings,
+        )
+
+        while True:
+            _, reviewed_file = load_mix_settings(self.state.session_dir)
+            print("\n" + "─" * 60)
+            print("REVIEW POINT — HDR mix")
+            print("─" * 60)
+            print(f"\n  Review page: {self.state.session_dir / REVIEW_HTML_FILENAME}")
+            print("  Adjust the opacities, export hdr_mix_settings_NNN.json into the session dir.")
+            print(f"  Opacities in use: {reviewed_file or HDR_MIX_SETTINGS_FILENAME + ' (defaults)'}")
+            answer = _ask("Mix with these settings? (y = mix, n = stop, r = re-check)", ["y", "n", "r"])
+            if answer != "r":
+                return answer == "y"
 
     def _process_group_post_hdr(self, group: dict):
         """Run all steps after the HDR review point."""
@@ -398,6 +437,53 @@ class Orchestrator:
             log=log,
         )
         return str(result) if result else None
+
+    def _hdr_mixer_enabled(self, group: dict, step: str) -> bool:
+        params = self.config.get("steps", {}).get("hdr", {}).get("hdr_results_mixer", {})
+        if params.get("enabled", True):
+            return True
+        self.state.step_skip(group["id"], step, reason="disabled in config")
+        return False
+
+    def _run_hdr_mix_prepare(self, group: dict, log) -> str | None:
+        """Detect the sky and write previews + default opacities for the mix review."""
+        if not self._hdr_mixer_enabled(group, "hdr_mix_prepare"):
+            return None
+        if not self._prerequisite_done(group, "hdr_mix_prepare", "hdr_merge"):
+            return None
+
+        from pipeline.steps.hdr.hdr_results_mixer.adapter import prepare_group
+
+        result = prepare_group(
+            group_id=group["id"],
+            session_dir=self.state.session_dir,
+            config=self.config,
+            log=log,
+        )
+        if result is None:
+            self.state.step_skip(group["id"], "hdr_mix_prepare", reason="nothing to mix")
+            return None
+        return str(result)
+
+    def _run_hdr_results_mixer(self, group: dict, log) -> str | None:
+        """Blend the per-style HDR results with the reviewed ground/sky opacities."""
+        if not self._hdr_mixer_enabled(group, "hdr_results_mixer"):
+            return None
+        if not self._prerequisite_done(group, "hdr_results_mixer", "hdr_mix_prepare"):
+            return None
+
+        from pipeline.steps.hdr.hdr_results_mixer.adapter import run_group
+
+        result = run_group(
+            group_id=group["id"],
+            session_dir=self.state.session_dir,
+            config=self.config,
+            log=log,
+        )
+        if result is None:
+            self.state.step_skip(group["id"], "hdr_results_mixer", reason="nothing to mix")
+            return None
+        return str(result)
 
     def _run_sensor_dust(self, group: dict, log) -> str | None:
         """Detect sensor dust spots on the group's reference images."""
