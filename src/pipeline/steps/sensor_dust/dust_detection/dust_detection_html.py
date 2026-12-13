@@ -1,7 +1,8 @@
 """Self-contained HTML page for reviewing detected dust spots.
 
-Shows every analysed image with its overlay and one crop per spot (original next to a
-contrast-stretched copy). Each spot can be confirmed or rejected; the export button
+Shows every analysed image with its overlay (left-drag right/left zooms in/out around the
+pressed point) and, in a scrolling side column, one collapsible card per spot with its crop
+(original next to a contrast-stretched copy). Each spot can be confirmed or rejected; the export button
 downloads ``dust_detection_NNN.json`` with the decisions, to be placed in the session
 directory. Images are referenced by relative path, so the page must stay in the session
 directory next to the ``dust_detection/`` folder.
@@ -62,19 +63,41 @@ _TEMPLATE = """<!DOCTYPE html>
   .image-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
   .image-head .name { font-weight: 600; }
   .muted { color: #888; }
-  .overlay { max-width: 480px; width: 100%; display: block; margin-bottom: 10px; border: 1px solid #333; }
-  .spots { display: flex; flex-wrap: wrap; gap: 10px; }
-  .spot { border: 2px solid #444; border-radius: 6px; padding: 6px; background: #202020; }
+  .image-body { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; }
+  .viewer { position: relative; overflow: hidden; align-self: start; border: 1px solid #333;
+            background: #000; touch-action: none; cursor: zoom-in; }
+  .viewer.zooming-out { cursor: zoom-out; }
+  .viewer img { display: block; width: 100%; height: 100%; transform-origin: 0 0; user-select: none; }
+  .zoom-level { position: absolute; top: 6px; left: 6px; padding: 1px 6px; font-size: 12px;
+                background: rgba(0, 0, 0, 0.65); border-radius: 3px; pointer-events: none; }
+  .zoom-reset { position: absolute; top: 6px; right: 6px; cursor: pointer; background: rgba(0, 0, 0, 0.65); }
+  .spots-col { position: relative; min-height: 200px; }
+  .spots { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column;
+           gap: 8px; padding-right: 4px; }
+  .spot { flex-shrink: 0; border: 2px solid #444; border-radius: 6px; background: #202020; }
   .spot.confirmed { border-color: #3fa34d; }
-  .spot.rejected { border-color: #c0392b; opacity: 0.6; }
-  .spot img { display: block; height: 160px; }
+  .spot.rejected { border-color: #c0392b; }
+  .spot-head { display: flex; gap: 8px; align-items: center; padding: 6px 8px; cursor: pointer; user-select: none; }
+  .spot-head .title { flex: 1; }
+  .spot-head .arrow { width: 12px; color: #888; }
+  .badge { font-size: 12px; padding: 0 6px; border-radius: 3px; background: #333; }
+  .spot.confirmed .badge { background: #3fa34d; color: #111; }
+  .spot.rejected .badge { background: #c0392b; color: #fff; }
+  .spot-body { padding: 0 8px 8px; }
+  .spot.collapsed .spot-body { display: none; }
+  .spot-body img { display: block; width: 100%; height: auto; }
   .spot .meta { font-size: 12px; margin: 4px 0; }
   .spot .actions { display: flex; gap: 6px; }
+  @media (max-width: 1000px) {
+    .image-body { grid-template-columns: 1fr; }
+    .spots { position: static; max-height: 60vh; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>Dust detection review — __SESSION__</h1>
+  <span class="muted">Click and drag right/left on an image to zoom in/out</span>
   <span id="counts" class="muted"></span>
   <button onclick="setAll('confirmed')">Confirm all</button>
   <button onclick="setAll('rejected')">Reject all</button>
@@ -84,6 +107,8 @@ _TEMPLATE = """<!DOCTYPE html>
 <script>
 const DATA = __DATA__;
 const NEXT_VERSION = "__NEXT_VERSION__";
+const MAX_ZOOM = 16;
+const STATUS_LABELS = { pending: "Pending", confirmed: "Dust", rejected: "Not dust" };
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -104,15 +129,112 @@ function updateCounts() {
     count("rejected") + " rejected, " + count("pending") + " pending";
 }
 
+function setCollapsed(card, collapsed) {
+  card.classList.toggle("collapsed", collapsed);
+  card.querySelector(".arrow").textContent = collapsed ? "▸" : "▾";
+}
+
 function setStatus(spot, card, status) {
   spot.status = spot.status === status ? "pending" : status;
-  card.className = "spot " + spot.status;
+  card.classList.remove("pending", "confirmed", "rejected");
+  card.classList.add(spot.status);
+  card.querySelector(".badge").textContent = STATUS_LABELS[spot.status];
+  if (spot.status !== "pending") setCollapsed(card, true);
   updateCounts();
 }
 
 function setAll(status) {
   allSpots().forEach(s => s.status = status);
   render();
+}
+
+function attachZoom(viewer, img, label, reset) {
+  let scale = 1, tx = 0, ty = 0, drag = null;
+  const apply = () => {
+    const w = viewer.clientWidth, h = viewer.clientHeight;
+    tx = Math.min(0, Math.max(w - w * scale, tx));
+    ty = Math.min(0, Math.max(h - h * scale, ty));
+    img.style.transform = "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+    label.textContent = Math.round(scale * 100) + "%";
+    label.hidden = reset.hidden = scale === 1;
+  };
+  // Photoshop-style scrubby zoom: horizontal drag distance sets the zoom around the pressed point
+  viewer.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    const rect = viewer.getBoundingClientRect();
+    drag = {
+      startX: e.clientX, lastX: e.clientX, scale, tx, ty,
+      px: e.clientX - rect.left - viewer.clientLeft,
+      py: e.clientY - rect.top - viewer.clientTop,
+    };
+    viewer.setPointerCapture(e.pointerId);
+  });
+  viewer.addEventListener("pointermove", e => {
+    if (!drag) return;
+    if (e.clientX !== drag.lastX) viewer.classList.toggle("zooming-out", e.clientX < drag.lastX);
+    drag.lastX = e.clientX;
+    // 100 px to the right doubles the zoom
+    const next = Math.min(MAX_ZOOM, Math.max(1, drag.scale * Math.pow(2, (e.clientX - drag.startX) / 100)));
+    tx = drag.px - (drag.px - drag.tx) * next / drag.scale;
+    ty = drag.py - (drag.py - drag.ty) * next / drag.scale;
+    scale = next;
+    apply();
+  });
+  const endDrag = () => { drag = null; viewer.classList.remove("zooming-out"); };
+  viewer.addEventListener("pointerup", endDrag);
+  viewer.addEventListener("pointercancel", endDrag);
+  reset.addEventListener("pointerdown", e => e.stopPropagation());
+  reset.onclick = () => { scale = 1; tx = ty = 0; apply(); };
+  apply();
+}
+
+function buildViewer(image) {
+  const viewer = el("div", "viewer");
+  const ratio = image.width / image.height;
+  viewer.style.aspectRatio = image.width + " / " + image.height;
+  viewer.style.width = "min(100%, calc(80vh * " + ratio + "))";
+  const img = el("img");
+  img.src = image.overlay;
+  img.loading = "lazy";
+  img.draggable = false;
+  img.alt = image.filename;
+  const label = el("span", "zoom-level");
+  const reset = el("button", "zoom-reset", "Reset zoom");
+  viewer.append(img, label, reset);
+  attachZoom(viewer, img, label, reset);
+  return viewer;
+}
+
+function buildSpotCard(spot, index) {
+  const card = el("div", "spot " + spot.status);
+  const head = el("div", "spot-head");
+  head.append(
+    el("span", "arrow"),
+    el("span", "title", "#" + (index + 1) + " · conf " + spot.confidence.toFixed(2) +
+      " · " + Math.round(spot.width) + " px"),
+    el("span", "badge", STATUS_LABELS[spot.status]),
+  );
+  head.onclick = () => setCollapsed(card, !card.classList.contains("collapsed"));
+  card.appendChild(head);
+
+  const body = el("div", "spot-body");
+  const crop = el("img");
+  crop.src = spot.crop;
+  crop.loading = "lazy";
+  crop.title = "left: original · right: contrast-stretched";
+  body.appendChild(crop);
+  body.appendChild(el("div", "meta", "found at " + spot.imgsz.join("/")));
+  const actions = el("div", "actions");
+  const ok = el("button", null, "✓ Dust");
+  ok.onclick = () => setStatus(spot, card, "confirmed");
+  const ko = el("button", null, "✗ Not dust");
+  ko.onclick = () => setStatus(spot, card, "rejected");
+  actions.append(ok, ko);
+  body.appendChild(actions);
+  card.appendChild(body);
+
+  setCollapsed(card, spot.status !== "pending");
+  return card;
 }
 
 function render() {
@@ -128,36 +250,15 @@ function render() {
         " · " + image.width + "×" + image.height + " · imgsz " + image.imgsz.join(", ")));
       box.appendChild(head);
 
-      const link = el("a");
-      link.href = image.overlay;
-      link.target = "_blank";
-      const overlay = el("img", "overlay");
-      overlay.src = image.overlay;
-      overlay.loading = "lazy";
-      link.appendChild(overlay);
-      box.appendChild(link);
-
+      const content = el("div", "image-body");
+      content.appendChild(buildViewer(image));
+      const column = el("div", "spots-col");
       const spots = el("div", "spots");
       if (image.spots.length === 0) spots.appendChild(el("span", "muted", "No spots detected"));
-      image.spots.forEach((spot, index) => {
-        const card = el("div", "spot " + spot.status);
-        const crop = el("img");
-        crop.src = spot.crop;
-        crop.loading = "lazy";
-        crop.title = "left: original · right: contrast-stretched";
-        card.appendChild(crop);
-        card.appendChild(el("div", "meta", "#" + (index + 1) + " · conf " + spot.confidence.toFixed(2) +
-          " · " + Math.round(spot.width) + " px · found at " + spot.imgsz.join("/")));
-        const actions = el("div", "actions");
-        const ok = el("button", null, "✓ Dust");
-        ok.onclick = () => setStatus(spot, card, "confirmed");
-        const ko = el("button", null, "✗ Not dust");
-        ko.onclick = () => setStatus(spot, card, "rejected");
-        actions.append(ok, ko);
-        card.appendChild(actions);
-        spots.appendChild(card);
-      });
-      box.appendChild(spots);
+      image.spots.forEach((spot, index) => spots.appendChild(buildSpotCard(spot, index)));
+      column.appendChild(spots);
+      content.appendChild(column);
+      box.appendChild(content);
       root.appendChild(box);
     }
   }

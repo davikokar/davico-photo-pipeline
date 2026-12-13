@@ -404,6 +404,7 @@ The second step is the HDR processing step, that consists in multiple sub-steps:
 - merger: merges the aligned images into an HDR image.
 - ghost_application: applies ghost removal to the merged HDR image.
 - hdr_mix_prepare: prepares HDR groups for mixing, including sky detection and generating previews for human review.
+- hdr_mix_apply: applies the HDR mix to the prepared groups.
 - exif_restore: restores the original EXIF metadata to the processed images.
 
 Each sub-step in the HDR processing step has its own integration test located in the `test/integration` directory, named accordingly (e.g., `test_raw_to_jpg_integration.py`, `test_aligner_integration.py`, etc.).
@@ -458,4 +459,30 @@ cd spikes/klarsky_dust_detector
 python -m venv .venv && source .venv/Scripts/activate
 pip install -r requirements.txt
 python klarsky_spike.py C:/path/to/IMG_0001.JPG --truth truth.json --mode both --output-dir ./out --imgsz 2560
+```
+
+## Dust Removal Spike
+
+`spikes/dust_removal/dust_removal_spike.py` is a standalone comparison of removal methods on
+known dust spots. It uses the same `--truth` format as the KlarSky spike. Spot coordinates of a
+reference image are also valid on its HDR mix output, so the same points can be listed under
+the `*_mixed.jpg` name.
+
+For each spot it estimates the spot-free background, finds the spot's shape (`--mask shape`,
+the default, follows rings and crescents; `--mask disc` uses a simple disc), then runs:
+
+- `gain`: divides out the dust's darkening and keeps the grain underneath;
+- `telea` / `ns`: OpenCV inpainting;
+- `lama`: LaMa deep inpainting. The `big-lama.pt` TorchScript model is downloaded on first use.
+
+Outputs: one comparison panel per spot (top row as-is, bottom row contrast-stretched), a
+`report.json` with the remaining darkening (`residual`) and the grain ratio against the
+surroundings (`grain`, 1 = unchanged), and with `--save-full` one cleaned full-size image per
+method.
+
+```bash
+cd spikes/dust_removal
+python -m venv .venv && source .venv/Scripts/activate
+pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+python dust_removal_spike.py C:/path/to/IMG_0001.JPG --truth truth.json --output-dir ./out
 ```
