@@ -1,7 +1,11 @@
 """Unit tests for sensor dust detection helpers that do not need the model."""
 
-from pipeline.steps.sensor_dust.dust_detection.adapter import select_reference_images
+import numpy as np
+
+from pipeline.steps.sensor_dust.dust_detection.adapter import build_high_contrast, select_reference_images
 from pipeline.steps.sensor_dust.dust_detection.detector import DustSpot, merge_dust_spots
+
+NEUTRAL = {"brightness": 0, "saturation": 0, "contrast": 0, "local_contrast": 0}
 
 
 def _spot(x: float, y: float, size: float, confidence: float, imgsz: int) -> DustSpot:
@@ -57,3 +61,54 @@ class TestSelectReferenceImages:
 
         assert select_reference_images(panorama) == [(0, "p1"), (1, "p2")]
         assert select_reference_images(single) == [(0, "s1")]
+
+
+def _sky_with_spot() -> np.ndarray:
+    """Bluish 400x400 image with a faint (4% darker) round spot in the centre."""
+    image = np.full((400, 400, 3), (200, 160, 120), dtype=np.uint8)
+    yy, xx = np.mgrid[:400, :400]
+    spot = (yy - 200) ** 2 + (xx - 200) ** 2 < 6**2
+    image[spot] = (image[spot] * 0.96).astype(np.uint8)
+    return image
+
+
+def _spot_depth(image: np.ndarray) -> float:
+    gray = image.astype(np.float32).mean(axis=2)
+    return float(gray[10, 10] - gray[200, 200])
+
+
+class TestBuildHighContrast:
+    def test_neutral_settings_keep_image_close(self):
+        """All-zero settings only pay the 8-bit Lab round trip."""
+        image = _sky_with_spot()
+        result = build_high_contrast(image, NEUTRAL)
+
+        assert result.shape == image.shape and result.dtype == np.uint8
+        assert np.abs(result.astype(int) - image.astype(int)).max() <= 3
+
+    def test_negative_brightness_darkens(self):
+        image = _sky_with_spot()
+        result = build_high_contrast(image, {**NEUTRAL, "brightness": -35})
+
+        assert result.mean() < image.mean() * 0.75
+
+    def test_full_desaturation_gives_grey(self):
+        result = build_high_contrast(_sky_with_spot(), {**NEUTRAL, "saturation": -100})
+
+        assert np.ptp(result.astype(int), axis=2).max() <= 3
+
+    def test_contrast_and_local_contrast_deepen_the_spot(self):
+        """The point of the review image: a faint spot becomes more visible."""
+        image = _sky_with_spot()
+        contrast = build_high_contrast(image, {**NEUTRAL, "contrast": 70})
+        local = build_high_contrast(image, {**NEUTRAL, "local_contrast": 100})
+
+        assert _spot_depth(contrast) > _spot_depth(image)
+        assert _spot_depth(local) > _spot_depth(image)
+
+    def test_uniform_image_unchanged_by_local_contrast(self):
+        """Edge case: nothing to enhance, no artefacts introduced."""
+        image = np.full((50, 80, 3), 128, dtype=np.uint8)
+        result = build_high_contrast(image, {**NEUTRAL, "local_contrast": 100})
+
+        assert np.abs(result.astype(int) - 128).max() <= 2

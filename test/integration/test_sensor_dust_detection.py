@@ -71,6 +71,9 @@ def test_sensor_dust_detection_integration(session_dir, mock_detector):
 
         for image in detected_by_id[group["id"]]["images"]:
             assert (state.session_dir / image["overlay"]).exists(), f"overlay missing: {image['overlay']}"
+            assert (state.session_dir / image["high_contrast"]).exists(), (
+                f"high-contrast image missing: {image['high_contrast']}"
+            )
             for spot in image["spots"]:
                 assert (state.session_dir / spot["crop"]).exists(), f"crop missing: {spot['crop']}"
                 assert spot["status"] == "pending"

@@ -1,7 +1,8 @@
 """Self-contained HTML page for reviewing detected dust spots.
 
 Shows every analysed image with its overlay (left-drag right/left zooms in/out around the
-pressed point) and, in a scrolling side column, one collapsible card per spot with its crop
+pressed point; a slider moves the split between the original and a high-contrast copy)
+and, in a scrolling side column, one collapsible card per spot with its crop
 (original next to a contrast-stretched copy). Each spot can be confirmed or rejected; the export button
 downloads ``dust_detection_NNN.json`` with the decisions, to be placed in the session
 directory. Images are referenced by relative path, so the page must stay in the session
@@ -64,10 +65,16 @@ _TEMPLATE = """<!DOCTYPE html>
   .image-head .name { font-weight: 600; }
   .muted { color: #888; }
   .image-body { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; }
-  .viewer { position: relative; overflow: hidden; align-self: start; border: 1px solid #333;
+  .viewer-wrap { align-self: start; }
+  .viewer { position: relative; overflow: hidden; border: 1px solid #333;
             background: #000; touch-action: none; cursor: zoom-in; }
   .viewer.zooming-out { cursor: zoom-out; }
   .viewer img { display: block; width: 100%; height: 100%; transform-origin: 0 0; user-select: none; }
+  .hc-clip { position: absolute; inset: 0; }
+  .divider { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #e8c547;
+             pointer-events: none; }
+  .compare { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 12px; }
+  .compare input { flex: 1; }
   .zoom-level { position: absolute; top: 6px; left: 6px; padding: 1px 6px; font-size: 12px;
                 background: rgba(0, 0, 0, 0.65); border-radius: 3px; pointer-events: none; }
   .zoom-reset { position: absolute; top: 6px; right: 6px; cursor: pointer; background: rgba(0, 0, 0, 0.65); }
@@ -108,6 +115,7 @@ _TEMPLATE = """<!DOCTYPE html>
 const DATA = __DATA__;
 const NEXT_VERSION = "__NEXT_VERSION__";
 const MAX_ZOOM = 16;
+const COMPARE_DEFAULT = 50;
 const STATUS_LABELS = { pending: "Pending", confirmed: "Dust", rejected: "Not dust" };
 
 function el(tag, className, text) {
@@ -148,13 +156,14 @@ function setAll(status) {
   render();
 }
 
-function attachZoom(viewer, img, label, reset) {
+function attachZoom(viewer, images, label, reset) {
   let scale = 1, tx = 0, ty = 0, drag = null;
   const apply = () => {
     const w = viewer.clientWidth, h = viewer.clientHeight;
     tx = Math.min(0, Math.max(w - w * scale, tx));
     ty = Math.min(0, Math.max(h - h * scale, ty));
-    img.style.transform = "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+    const transform = "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+    images.forEach(img => img.style.transform = transform);
     label.textContent = Math.round(scale * 100) + "%";
     label.hidden = reset.hidden = scale === 1;
   };
@@ -188,21 +197,61 @@ function attachZoom(viewer, img, label, reset) {
   apply();
 }
 
-function buildViewer(image) {
-  const viewer = el("div", "viewer");
-  const ratio = image.width / image.height;
-  viewer.style.aspectRatio = image.width + " / " + image.height;
-  viewer.style.width = "min(100%, calc(80vh * " + ratio + "))";
+function overlayImage(src, alt) {
   const img = el("img");
-  img.src = image.overlay;
+  img.src = src;
   img.loading = "lazy";
   img.draggable = false;
-  img.alt = image.filename;
+  img.alt = alt;
+  return img;
+}
+
+// Original on the left of the split, high-contrast copy on the right
+function buildCompareSlider(viewer, image, images) {
+  const clip = el("div", "hc-clip");
+  const hc = overlayImage(image.high_contrast, image.filename + " (high contrast)");
+  clip.appendChild(hc);
+  const divider = el("div", "divider");
+  viewer.append(clip, divider);
+  images.push(hc);
+
+  const row = el("div", "compare");
+  const range = el("input");
+  range.type = "range"; range.min = 0; range.max = 100; range.step = 0.5;
+  range.value = COMPARE_DEFAULT;
+  const update = () => {
+    const split = Number(range.value);
+    // Clipping the untransformed wrapper keeps the split fixed on screen while zooming
+    clip.style.clipPath = "inset(0 0 0 " + split + "%)";
+    divider.style.left = split + "%";
+    divider.hidden = split === 0 || split === 100;
+  };
+  range.oninput = update;
+  update();
+  row.append(el("span", "muted", "Original"), range, el("span", "muted", "High contrast"));
+  return row;
+}
+
+function buildViewer(image) {
+  const wrap = el("div", "viewer-wrap");
+  const viewer = el("div", "viewer");
+  const ratio = image.width / image.height;
+  const width = "min(100%, calc(80vh * " + ratio + "))";
+  viewer.style.aspectRatio = image.width + " / " + image.height;
+  viewer.style.width = width;
+  const images = [overlayImage(image.overlay, image.filename)];
+  viewer.appendChild(images[0]);
+  wrap.appendChild(viewer);
+  if (image.high_contrast) {
+    const slider = buildCompareSlider(viewer, image, images);
+    slider.style.width = width;
+    wrap.appendChild(slider);
+  }
   const label = el("span", "zoom-level");
   const reset = el("button", "zoom-reset", "Reset zoom");
-  viewer.append(img, label, reset);
-  attachZoom(viewer, img, label, reset);
-  return viewer;
+  viewer.append(label, reset);
+  attachZoom(viewer, images, label, reset);
+  return wrap;
 }
 
 function buildSpotCard(spot, index) {

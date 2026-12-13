@@ -68,6 +68,7 @@ def build_image_entry(
     imgsz: list[int],
     overlay: Path | str,
     spots: list[dict],
+    high_contrast: Path | str,
 ) -> dict:
     """Describe one analysed image.
 
@@ -78,6 +79,7 @@ def build_image_entry(
     :param list[int] imgsz: Inference sizes used
     :param overlay: Overlay image, relative to session_dir
     :param list[dict] spots: Spot entries from :func:`build_spot_entry`
+    :param high_contrast: High-contrast overlay image, relative to session_dir
     """
     return {
         "filename": filename,
@@ -87,6 +89,7 @@ def build_image_entry(
         "height": size[1],
         "imgsz": list(imgsz),
         "overlay": _posix(overlay),
+        "high_contrast": _posix(high_contrast),
         "spots": spots,
     }
 

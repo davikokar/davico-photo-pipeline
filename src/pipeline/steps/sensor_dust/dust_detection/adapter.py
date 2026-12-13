@@ -4,7 +4,7 @@ Bridges the KlarSky detector to the orchestrator:
   1. Selects the group's reference images from the latest ``groups_NNN.json``
      (HDR: reference shot of each bracket; single/panorama: every shot)
   2. Detects spots at the inference sizes configured for the image's camera model
-  3. Writes overlays and review crops to ``dust_detection/``
+  3. Writes overlays (original and high-contrast) and review crops to ``dust_detection/``
   4. Upserts the group into ``dust_detection.json`` and regenerates ``dust_detection.html``
 """
 
@@ -38,6 +38,9 @@ DEFAULT_IMGSZ = [1920, 2560]
 DEFAULT_CONFIDENCE = 0.25
 CROP_MIN_SIDE = 160
 CROP_DISPLAY_HEIGHT = 240
+DEFAULT_HIGH_CONTRAST = {"brightness": -35, "saturation": -30, "contrast": 70, "local_contrast": 100}
+# Gaussian sigma of the local-contrast blur, as a fraction of the longest side
+LOCAL_CONTRAST_RADIUS_FRACTION = 0.01
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +75,7 @@ def run_group(
     input_dir = Path(groups_payload.get("input_dir", ""))
     model = load_model(_resolve_path(params.get("model_path", DEFAULT_MODEL_PATH), config))
     confidence = params.get("confidence", DEFAULT_CONFIDENCE)
+    high_contrast = {**DEFAULT_HIGH_CONTRAST, **(params.get("high_contrast") or {})}
     (session_dir / OUTPUT_SUBDIR / "crops").mkdir(parents=True, exist_ok=True)
 
     image_entries = []
@@ -91,7 +95,9 @@ def run_group(
             len(spots), filename, camera_model or "unknown camera", imgsz,
         )
         image_entries.append(
-            _write_image_outputs(image, filename, bracket_index, camera_model, imgsz, spots, session_dir)
+            _write_image_outputs(
+                image, filename, bracket_index, camera_model, imgsz, spots, session_dir, high_contrast
+            )
         )
 
     if not image_entries:
@@ -149,8 +155,9 @@ def _write_image_outputs(
     imgsz: list[int],
     spots: list[DustSpot],
     session_dir: Path,
+    high_contrast: dict,
 ) -> dict:
-    """Write the overlay and one review crop per spot; return the image entry."""
+    """Write the overlays (original and high-contrast) and one review crop per spot; return the image entry."""
     stem = Path(filename).stem
     spot_entries = []
     for number, spot in enumerate(spots, start=1):
@@ -165,9 +172,17 @@ def _write_image_outputs(
 
     overlay_path = Path(OUTPUT_SUBDIR) / f"{stem}_overlay.jpg"
     cv2.imwrite(str(session_dir / overlay_path), _draw_overlay(image, spots), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    high_contrast_path = Path(OUTPUT_SUBDIR) / f"{stem}_high_contrast.jpg"
+    cv2.imwrite(
+        str(session_dir / high_contrast_path),
+        _draw_overlay(build_high_contrast(image, high_contrast), spots),
+        [cv2.IMWRITE_JPEG_QUALITY, 90],
+    )
 
     height, width = image.shape[:2]
-    return build_image_entry(filename, bracket_index, camera_model, (width, height), imgsz, overlay_path, spot_entries)
+    return build_image_entry(
+        filename, bracket_index, camera_model, (width, height), imgsz, overlay_path, spot_entries, high_contrast_path
+    )
 
 
 def _draw_overlay(image: np.ndarray, spots: list[DustSpot]) -> np.ndarray:
@@ -206,6 +221,62 @@ def _stretch_contrast(crop: np.ndarray) -> np.ndarray:
     low, high = np.percentile(luminance, (1, 99))
     lab[:, :, 0] = np.clip((luminance - low) * 255.0 / max(high - low, 1.0), 0, 255).astype(np.uint8)
     return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+
+
+# ---------------------------------------------------------------------------
+# High-contrast review image
+# ---------------------------------------------------------------------------
+
+
+def build_high_contrast(image: np.ndarray, settings: dict) -> np.ndarray:
+    """Return a copy of the image tuned to make faint dust spots stand out.
+
+    Brightness (gain) and contrast (linear around mid-grey) are per-channel lookup tables;
+    local contrast is an unsharp mask with a large radius on the Lab lightness, and
+    saturation scales the Lab chroma channels. Everything stays uint8 so that full-size
+    images do not need several float copies in memory.
+
+    :param np.ndarray image: BGR uint8 image
+    :param dict settings: ``brightness``, ``saturation``, ``contrast``, ``local_contrast`` in percent
+    :return: Enhanced BGR uint8 image of the same size
+    :rtype: np.ndarray
+    """
+    toned = cv2.LUT(image, _tone_lut(float(settings["brightness"]), float(settings["contrast"])))
+    lightness, a, b = cv2.split(cv2.cvtColor(toned, cv2.COLOR_BGR2LAB))
+    lightness = _boost_local_contrast(lightness, float(settings["local_contrast"]) / 100.0)
+    chroma_lut = _chroma_lut(float(settings["saturation"]))
+    lab = cv2.merge([lightness, cv2.LUT(a, chroma_lut), cv2.LUT(b, chroma_lut)])
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+
+
+def _tone_lut(brightness: float, contrast: float) -> np.ndarray:
+    values = np.arange(256, dtype=np.float32) / 255.0
+    values = values * (1.0 + brightness / 100.0)
+    values = (values - 0.5) * (1.0 + contrast / 100.0) + 0.5
+    return np.clip(values * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def _chroma_lut(saturation: float) -> np.ndarray:
+    # 8-bit Lab stores a/b with a +128 offset; neutral grey is 128
+    values = (np.arange(256, dtype=np.float32) - 128.0) * (1.0 + saturation / 100.0) + 128.0
+    return np.clip(values + 0.5, 0, 255).astype(np.uint8)
+
+
+def _boost_local_contrast(lightness: np.ndarray, amount: float) -> np.ndarray:
+    """Unsharp mask with a radius around the size of typical dust spots."""
+    if amount == 0:
+        return lightness
+    height, width = lightness.shape
+    sigma = max(height, width) * LOCAL_CONTRAST_RADIUS_FRACTION
+    # A full-size Gaussian with this radius is very slow; blur a downscaled copy instead
+    factor = max(1.0, sigma / 4.0)
+    small = cv2.resize(
+        lightness, (max(1, round(width / factor)), max(1, round(height / factor))), interpolation=cv2.INTER_AREA
+    )
+    blurred = cv2.resize(cv2.GaussianBlur(small, (0, 0), sigma / factor), (width, height),
+                         interpolation=cv2.INTER_LINEAR)
+    # Saturating uint8 arithmetic: lightness + amount * (lightness - blurred)
+    return cv2.addWeighted(lightness, 1.0 + amount, blurred, -amount, 0)
 
 
 # ---------------------------------------------------------------------------
