@@ -40,7 +40,7 @@ def _fake_apply_ghost_mask(aligned_path, noghost_path, mask_path, output_path):
     "session_dir", ["C:\\Temp\\pipeline_tests\\output\\20261211_155025"]
 )
 def test_ghost_application_integration(session_dir, mock_applicator):
-    """Requires hdr_merges.json and ghosts.json to already exist in session_dir
+    """Requires 05_hdr_merging.json and 04_hdr_ghost_detection.json to already exist in session_dir
     (produced by the hdr_merge and ghost_detector steps).
 
     When mock_applicator=True, the actual image blending is replaced with a
@@ -55,10 +55,10 @@ def test_ghost_application_integration(session_dir, mock_applicator):
     state = SessionState(workspace=workspace, session_id=session_id)
 
     merges = load_hdr_merges_json(state.session_dir)
-    assert merges is not None, "hdr_merges.json not found — run hdr_merge step first"
+    assert merges is not None, "05_hdr_merging.json not found — run hdr_merge step first"
 
     ghosts = load_ghosts_json(state.session_dir)
-    assert ghosts is not None, "ghosts.json not found — run ghost_detector step first"
+    assert ghosts is not None, "04_hdr_ghost_detection.json not found — run ghost_detector step first"
 
     # Find groups that have both aligned_originals and noghost merges
     applicable_groups = []
@@ -85,15 +85,15 @@ def test_ghost_application_integration(session_dir, mock_applicator):
                 log=logger,
             )
             assert output is not None and output.exists(), (
-                f"ghost_applications.json was not written for {group['id']}"
+                f"06_hdr_ghost_removal.json was not written for {group['id']}"
             )
 
     applications = load_ghost_applications_json(state.session_dir)
     assert applications is not None, (
-        "ghost_applications.json not found after processing"
+        "06_hdr_ghost_removal.json not found after processing"
     )
     assert len(applications["groups"]) == len(applicable_groups), (
-        f"expected {len(applicable_groups)} groups in ghost_applications.json, "
+        f"expected {len(applicable_groups)} groups in 06_hdr_ghost_removal.json, "
         f"got {len(applications['groups'])}"
     )
 

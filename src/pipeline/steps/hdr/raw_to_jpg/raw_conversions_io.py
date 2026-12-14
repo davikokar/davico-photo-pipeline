@@ -1,7 +1,7 @@
 """Versioned persistence for RAW conversion results.
 
 Mirrors the role of ``groups_io`` for the grouping step. Reads/writes
-the aggregate ``raw_conversions.json`` file in the session directory.
+the aggregate ``02_hdr_raw_conversion.json`` file in the session directory.
 """
 
 from __future__ import annotations
@@ -10,13 +10,14 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from pipeline.artifacts import HDR_RAW_CONVERSION
 from pipeline.steps.hdr.raw_to_jpg.converter import ConversionRequest
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 RAW_CONVERSIONS_VERSION = 1
-RAW_CONVERSIONS_FILENAME = "raw_conversions.json"
+RAW_CONVERSIONS_FILENAME = f"{HDR_RAW_CONVERSION}.json"
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +92,7 @@ def _build_bracket_payload(
 
 
 def load_raw_conversions_json(session_dir: Path) -> dict | None:
-    """Load the aggregate raw_conversions.json, or None if absent."""
+    """Load the aggregate 02_hdr_raw_conversion.json, or None if absent."""
     path = Path(session_dir) / RAW_CONVERSIONS_FILENAME
     if not path.exists():
         return None
@@ -107,7 +108,7 @@ def upsert_group_in_raw_conversions_json(
     raw_dir: Path,
     group_payload: dict,
 ) -> Path:
-    """Insert or replace one group in the aggregate raw_conversions.json.
+    """Insert or replace one group in the aggregate 02_hdr_raw_conversion.json.
 
     :param Path session_dir: Session directory
     :param dict source_groups_payload: Latest groups JSON payload (for session metadata)
@@ -147,8 +148,8 @@ def upsert_group_in_raw_conversions_json(
 def _validate(data: dict) -> None:
     if data.get("version") != RAW_CONVERSIONS_VERSION:
         raise ValueError(
-            f"Unsupported raw_conversions.json version: {data.get('version')} "
+            f"Unsupported {RAW_CONVERSIONS_FILENAME} version: {data.get('version')} "
             f"(expected {RAW_CONVERSIONS_VERSION})"
         )
     if "groups" not in data or not isinstance(data["groups"], list):
-        raise ValueError("raw_conversions.json: missing or invalid 'groups' field")
+        raise ValueError(f"{RAW_CONVERSIONS_FILENAME}: missing or invalid 'groups' field")

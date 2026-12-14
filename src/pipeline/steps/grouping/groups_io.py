@@ -2,9 +2,9 @@
 groups_io — versioned JSON persistence for grouping results.
 
 After the grouper runs, it saves the detected groups to a numbered JSON file:
-    groups_001.json   ← initial auto-detection
-    groups_002.json   ← after manual review/edit via HTML tool
-    groups_003.json   ← another revision, etc.
+    01_grouping_001.json   ← initial auto-detection
+    01_grouping_002.json   ← after manual review/edit via HTML tool
+    01_grouping_003.json   ← another revision, etc.
 
 The HDR merger always reads the file with the highest number, so manual
 edits are automatically picked up just by placing the new file in the
@@ -42,11 +42,13 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from pipeline.artifacts import GROUPING
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-GROUPS_FILE_PATTERN = re.compile(r"^groups_(\d+)\.json$")
+GROUPS_FILE_PATTERN = re.compile(rf"^{GROUPING}_(\d+)\.json$")
+REVIEW_HTML_FILENAME = f"{GROUPING}_review.html"
 GROUPS_FORMAT_VERSION = 2
 
 
@@ -77,7 +79,7 @@ def save_groups_json(
     session_dir.mkdir(parents=True, exist_ok=True)
 
     next_num = _next_version_number(session_dir)
-    filename = f"groups_{next_num:03d}.json"
+    filename = f"{GROUPING}_{next_num:03d}.json"
     path = session_dir / filename
 
     payload = {
@@ -117,7 +119,7 @@ def load_latest_groups_json(session_dir: Path) -> dict | None:
     session_dir = Path(session_dir)
     files = _list_group_files(session_dir)
     if not files:
-        logger.warning(f"No groups_NNN.json found in {session_dir}")
+        logger.warning(f"No {GROUPING}_NNN.json found in {session_dir}")
         return None
 
     _, latest_path = max(files, key=lambda x: x[0])
@@ -132,7 +134,7 @@ def load_latest_groups_json(session_dir: Path) -> dict | None:
 
 
 def _list_group_files(session_dir: Path) -> list[tuple[int, Path]]:
-    """Return list of (version_number, path) for all groups_NNN.json files."""
+    """Return list of (version_number, path) for all 01_grouping_NNN.json files."""
     result = []
     for p in session_dir.iterdir():
         m = GROUPS_FILE_PATTERN.match(p.name)

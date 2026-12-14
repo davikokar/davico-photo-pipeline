@@ -38,5 +38,5 @@ def test_raw_to_jpg_conversion(raw_dir, session_dir):
 
     output = raw_to_jpg_adapter.run(state, config=config, log=logger)
     assert output is not None and output.exists(), (
-        "raw_conversions.json was not written"
+        "02_hdr_raw_conversion.json was not written"
     )

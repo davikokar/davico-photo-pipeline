@@ -447,7 +447,7 @@ def test_bracket_index_in_json(tmp_path):
 
     # Hand-edited file: missing and stale indices
     edited = {"version": 2, "groups": [{"id": "group_001", "brackets": [{"shots": []}, {"index": 0, "shots": []}]}]}
-    (tmp_path / "groups_001.json").write_text(json.dumps(edited), encoding="utf-8")
+    (tmp_path / "01_grouping_001.json").write_text(json.dumps(edited), encoding="utf-8")
     loaded = load_latest_groups_json(tmp_path)
     assert [b["index"] for b in loaded["groups"][0]["brackets"]] == [0, 1]
 

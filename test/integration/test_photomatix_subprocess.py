@@ -27,15 +27,15 @@ def _get_exe() -> str:
 @pytest.mark.parametrize("use_md", [False, True], ids=["no_md", "with_md"])
 @pytest.mark.parametrize(
     "output_dir",
-    [r"C:\Temp\pipeline_tests\output\20260520_144910\merged_hdrs\group_001"],
+    [r"C:\Temp\pipeline_tests\output\20260520_144910\05_hdr_merging\group_001"],
 )
 @pytest.mark.parametrize(
     "source_files",
     [
         [
-            r"C:\Temp\pipeline_tests\output\20260520_144910\aligned\group_001\0H8A4390_reference.JPG",
-            r"C:\Temp\pipeline_tests\output\20260520_144910\aligned\group_001\0H8A4391_original_aligned.JPG",
-            r"C:\Temp\pipeline_tests\output\20260520_144910\aligned\group_001\0H8A4392_original_aligned.JPG",
+            r"C:\Temp\pipeline_tests\output\20260520_144910\03_hdr_alignment\group_001\0H8A4390_reference.JPG",
+            r"C:\Temp\pipeline_tests\output\20260520_144910\03_hdr_alignment\group_001\0H8A4391_original_aligned.JPG",
+            r"C:\Temp\pipeline_tests\output\20260520_144910\03_hdr_alignment\group_001\0H8A4392_original_aligned.JPG",
         ],
     ],
 )

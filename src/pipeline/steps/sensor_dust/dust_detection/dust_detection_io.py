@@ -1,7 +1,7 @@
 """Persistence for sensor dust detection results.
 
-- ``dust_detection.json``      aggregate detector output, one entry per analysed image
-- ``dust_detection_NNN.json``  reviewed versions exported from ``dust_detection.html``
+- ``08_dust_detection.json``      aggregate detector output, one entry per analysed image
+- ``08_dust_detection_NNN.json``  reviewed versions exported from ``08_dust_detection_review.html``
 """
 
 from __future__ import annotations
@@ -11,13 +11,14 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from pipeline.artifacts import DUST_DETECTION
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 DUST_DETECTION_VERSION = 1
-DUST_DETECTION_FILENAME = "dust_detection.json"
-REVIEW_FILE_PATTERN = re.compile(r"^dust_detection_(\d+)\.json$")
+DUST_DETECTION_FILENAME = f"{DUST_DETECTION}.json"
+REVIEW_FILE_PATTERN = re.compile(rf"^{DUST_DETECTION}_(\d+)\.json$")
 SPOT_STATUS_PENDING = "pending"
 
 
@@ -104,7 +105,7 @@ def _posix(path: Path | str) -> str:
 
 
 def load_dust_detection_json(session_dir: Path) -> dict | None:
-    """Load the aggregate ``dust_detection.json``, or ``None`` if absent."""
+    """Load the aggregate ``08_dust_detection.json``, or ``None`` if absent."""
     path = Path(session_dir) / DUST_DETECTION_FILENAME
     if not path.exists():
         return None
@@ -119,7 +120,7 @@ def upsert_group_in_dust_detection_json(
     source_payload: dict,
     group_payload: dict,
 ) -> Path:
-    """Insert or replace one group in the aggregate ``dust_detection.json``.
+    """Insert or replace one group in the aggregate ``08_dust_detection.json``.
 
     :param Path session_dir: Session directory
     :param dict source_payload: Upstream JSON payload — used for session metadata
@@ -153,7 +154,7 @@ def upsert_group_in_dust_detection_json(
 
 
 def next_review_version(session_dir: Path) -> int:
-    """Return the version number for the next reviewed ``dust_detection_NNN.json`` (1-based)."""
+    """Return the version number for the next reviewed ``08_dust_detection_NNN.json`` (1-based)."""
     versions = [
         int(match.group(1))
         for path in Path(session_dir).iterdir()
@@ -165,8 +166,8 @@ def next_review_version(session_dir: Path) -> int:
 def _validate(data: dict) -> None:
     if data.get("version") != DUST_DETECTION_VERSION:
         raise ValueError(
-            f"Unsupported dust_detection.json version: {data.get('version')} "
+            f"Unsupported {DUST_DETECTION_FILENAME} version: {data.get('version')} "
             f"(expected {DUST_DETECTION_VERSION})"
         )
     if "groups" not in data or not isinstance(data["groups"], list):
-        raise ValueError("dust_detection.json: missing or invalid 'groups' field")
+        raise ValueError(f"{DUST_DETECTION_FILENAME}: missing or invalid 'groups' field")

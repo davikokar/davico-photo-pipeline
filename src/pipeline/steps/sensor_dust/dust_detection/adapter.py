@@ -1,11 +1,11 @@
 """Sensor dust detection adapter.
 
 Bridges the KlarSky detector to the orchestrator:
-  1. Selects the group's reference images from the latest ``groups_NNN.json``
+  1. Selects the group's reference images from the latest ``01_grouping_NNN.json``
      (HDR: reference shot of each bracket; single/panorama: every shot)
   2. Detects spots at the inference sizes configured for the image's camera model
-  3. Writes overlays (original and high-contrast) and review crops to ``dust_detection/``
-  4. Upserts the group into ``dust_detection.json`` and regenerates ``dust_detection.html``
+  3. Writes overlays (original and high-contrast) and review crops to ``08_dust_detection/``
+  4. Upserts the group into ``08_dust_detection.json`` and regenerates ``08_dust_detection_review.html``
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from pipeline.artifacts import DUST_DETECTION
 from pipeline.steps.grouping.groups_io import load_latest_groups_json
 from pipeline.steps.sensor_dust.dust_detection.detector import DustSpot, detect_dust_spots, load_model
 from pipeline.steps.sensor_dust.dust_detection.dust_detection_html import generate_review_html
@@ -30,8 +31,8 @@ from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-OUTPUT_SUBDIR = "dust_detection"
-REVIEW_HTML_FILENAME = "dust_detection.html"
+OUTPUT_SUBDIR = DUST_DETECTION
+REVIEW_HTML_FILENAME = f"{DUST_DETECTION}_review.html"
 HDR_GROUP_TYPES = ("hdr", "hdr+panorama")
 DEFAULT_MODEL_PATH = "../models/klarsky/klarsky_dust_spot_detector_experimental.pt"
 DEFAULT_IMGSZ = [1920, 2560]
@@ -60,7 +61,7 @@ def run_group(
     :param Path session_dir: Session workspace directory
     :param dict config: Full pipeline configuration
     :param log: Optional logger
-    :return: Path to ``dust_detection.json``, or ``None`` if no image could be analysed
+    :return: Path to ``08_dust_detection.json``, or ``None`` if no image could be analysed
     """
     log = log or logger
     session_dir = Path(session_dir)
@@ -126,7 +127,7 @@ def select_reference_images(group: dict) -> list[tuple[int, str]]:
     HDR brackets contribute their reference shot only; single and panorama groups
     contribute every shot.
 
-    :param dict group: Group entry from ``groups_NNN.json``
+    :param dict group: Group entry from ``01_grouping_NNN.json``
     :return: Images to analyse, in bracket order
     """
     selected: list[tuple[int, str]] = []

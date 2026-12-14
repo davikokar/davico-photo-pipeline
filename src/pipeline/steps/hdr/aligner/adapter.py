@@ -1,9 +1,9 @@
 """Bracketed image alignment step adapter.
 
 Bridges the pure aligner worker to the orchestrator and SessionState:
-  1. Loads ``raw_conversions.json`` from the session directory
+  1. Loads ``02_hdr_raw_conversion.json`` from the session directory
   2. For each HDR bracket: collects reference + non-reference shots and runs the worker
-  3. Writes ``alignments.json`` and updates SessionState per group
+  3. Writes ``03_hdr_alignment.json`` and updates SessionState per group
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from collections.abc import Collection
 import cv2
 from pathlib import Path
 
+from pipeline.artifacts import HDR_ALIGNMENT
 from pipeline.state import SessionState
 from pipeline.steps.hdr.aligner.aligner import BracketedImagesAligner
 from pipeline.steps.hdr.aligner.alignments_io import (
@@ -21,12 +22,15 @@ from pipeline.steps.hdr.aligner.alignments_io import (
     build_bracket_payload,
     upsert_group_in_alignments_json,
 )
-from pipeline.steps.hdr.raw_to_jpg.raw_conversions_io import load_raw_conversions_json
+from pipeline.steps.hdr.raw_to_jpg.raw_conversions_io import (
+    RAW_CONVERSIONS_FILENAME,
+    load_raw_conversions_json,
+)
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-ALIGNMENT_OUTPUT_SUBDIR = "aligned"
+ALIGNMENT_OUTPUT_SUBDIR = HDR_ALIGNMENT
 
 
 @functools.cache
@@ -47,7 +51,7 @@ def run(
     :param dict config: Full pipeline configuration (not used yet, reserved)
     :param log: Optional logger
     :param group_ids: Restrict processing to these groups (all groups if ``None``)
-    :return: Path to ``alignments.json``, or ``None`` if nothing to do
+    :return: Path to ``03_hdr_alignment.json``, or ``None`` if nothing to do
     :rtype: Path | None
     """
     log = log or logger
@@ -56,10 +60,10 @@ def run(
     aligner_cfg = config.get("steps", {}).get("hdr", {}).get("aligner", {})
     diagnose = bool(aligner_cfg.get("diagnose", False))
 
-    log.info("alignment: looking for raw_conversions.json in session_dir=%s", session_dir)
+    log.info("alignment: looking for %s in session_dir=%s", RAW_CONVERSIONS_FILENAME, session_dir)
     raw_conversions = load_raw_conversions_json(session_dir)
     if raw_conversions is None:
-        log.info("alignment skipped: raw_conversions.json not found at %s", session_dir / "raw_conversions.json")
+        log.info("alignment skipped: %s not found", session_dir / RAW_CONVERSIONS_FILENAME)
         return None
 
     output_root = session_dir / ALIGNMENT_OUTPUT_SUBDIR

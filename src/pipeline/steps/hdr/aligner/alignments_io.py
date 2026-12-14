@@ -1,7 +1,7 @@
 """Versioned persistence for HDR alignment results.
 
 Mirrors the role of ``raw_conversions_io`` for the alignment step.
-Reads/writes the aggregate ``alignments.json`` file in the session
+Reads/writes the aggregate ``03_hdr_alignment.json`` file in the session
 directory.
 """
 
@@ -11,12 +11,13 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from pipeline.artifacts import HDR_ALIGNMENT
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 ALIGNMENTS_VERSION = 1
-ALIGNMENTS_FILENAME = "alignments.json"
+ALIGNMENTS_FILENAME = f"{HDR_ALIGNMENT}.json"
 
 
 # ---------------------------------------------------------------------------
@@ -68,7 +69,7 @@ def build_aligned_entry(
 
 
 def load_alignments_json(session_dir: Path) -> dict | None:
-    """Load the aggregate ``alignments.json``, or ``None`` if absent."""
+    """Load the aggregate ``03_hdr_alignment.json``, or ``None`` if absent."""
     path = Path(session_dir) / ALIGNMENTS_FILENAME
     if not path.exists():
         return None
@@ -83,7 +84,7 @@ def upsert_group_in_alignments_json(
     source_payload: dict,
     group_payload: dict,
 ) -> Path:
-    """Insert or replace one group in the aggregate ``alignments.json``.
+    """Insert or replace one group in the aggregate ``03_hdr_alignment.json``.
 
     :param Path session_dir: Session directory
     :param dict source_payload: Upstream JSON payload (raw_conversions or groups) — used for session metadata
@@ -120,8 +121,8 @@ def upsert_group_in_alignments_json(
 def _validate(data: dict) -> None:
     if data.get("version") != ALIGNMENTS_VERSION:
         raise ValueError(
-            f"Unsupported alignments.json version: {data.get('version')} "
+            f"Unsupported {ALIGNMENTS_FILENAME} version: {data.get('version')} "
             f"(expected {ALIGNMENTS_VERSION})"
         )
     if "groups" not in data or not isinstance(data["groups"], list):
-        raise ValueError("alignments.json: missing or invalid 'groups' field")
+        raise ValueError(f"{ALIGNMENTS_FILENAME}: missing or invalid 'groups' field")

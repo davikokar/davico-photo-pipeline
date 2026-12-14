@@ -1,6 +1,6 @@
 """Versioned persistence for HDR merge results.
 
-Reads/writes the aggregate ``hdr_merges.json`` file in the session directory.
+Reads/writes the aggregate ``05_hdr_merging.json`` file in the session directory.
 """
 
 from __future__ import annotations
@@ -9,12 +9,13 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from pipeline.artifacts import HDR_MERGING
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 HDR_MERGES_VERSION = 1
-HDR_MERGES_FILENAME = "hdr_merges.json"
+HDR_MERGES_FILENAME = f"{HDR_MERGING}.json"
 
 
 # ---------------------------------------------------------------------------
@@ -71,7 +72,7 @@ def build_bracket_payload(
 
 
 def load_hdr_merges_json(session_dir: Path) -> dict | None:
-    """Load the aggregate ``hdr_merges.json``, or ``None`` if absent."""
+    """Load the aggregate ``05_hdr_merging.json``, or ``None`` if absent."""
     path = Path(session_dir) / HDR_MERGES_FILENAME
     if not path.exists():
         return None
@@ -86,7 +87,7 @@ def upsert_group_in_hdr_merges_json(
     source_payload: dict,
     group_payload: dict,
 ) -> Path:
-    """Insert or replace one group in the aggregate ``hdr_merges.json``.
+    """Insert or replace one group in the aggregate ``05_hdr_merging.json``.
 
     :param Path session_dir: Session directory
     :param dict source_payload: Upstream JSON payload — used for session metadata
@@ -122,8 +123,8 @@ def upsert_group_in_hdr_merges_json(
 def _validate(data: dict) -> None:
     if data.get("version") != HDR_MERGES_VERSION:
         raise ValueError(
-            f"Unsupported hdr_merges.json version: {data.get('version')} "
+            f"Unsupported {HDR_MERGES_FILENAME} version: {data.get('version')} "
             f"(expected {HDR_MERGES_VERSION})"
         )
     if "groups" not in data or not isinstance(data["groups"], list):
-        raise ValueError("hdr_merges.json: missing or invalid 'groups' field")
+        raise ValueError(f"{HDR_MERGES_FILENAME}: missing or invalid 'groups' field")

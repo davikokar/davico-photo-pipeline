@@ -1,6 +1,6 @@
 """Versioned persistence for ghost detection results.
 
-Reads/writes the aggregate ``ghosts.json`` file in the session directory.
+Reads/writes the aggregate ``04_hdr_ghost_detection.json`` file in the session directory.
 """
 
 from __future__ import annotations
@@ -9,12 +9,13 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from pipeline.artifacts import HDR_GHOST_DETECTION
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 GHOSTS_VERSION = 1
-GHOSTS_FILENAME = "ghosts.json"
+GHOSTS_FILENAME = f"{HDR_GHOST_DETECTION}.json"
 
 
 # ---------------------------------------------------------------------------
@@ -75,7 +76,7 @@ def build_mask_entry(
 # ---------------------------------------------------------------------------
 
 def load_ghosts_json(session_dir: Path) -> dict | None:
-    """Load the aggregate ``ghosts.json``, or ``None`` if absent."""
+    """Load the aggregate ``04_hdr_ghost_detection.json``, or ``None`` if absent."""
     path = Path(session_dir) / GHOSTS_FILENAME
     if not path.exists():
         return None
@@ -90,7 +91,7 @@ def upsert_group_in_ghosts_json(
     source_payload: dict,
     group_payload: dict,
 ) -> Path:
-    """Insert or replace one group in the aggregate ``ghosts.json``.
+    """Insert or replace one group in the aggregate ``04_hdr_ghost_detection.json``.
 
     :param Path session_dir: Session directory
     :param dict source_payload: Upstream JSON payload (alignments) — used for session metadata
@@ -127,8 +128,8 @@ def upsert_group_in_ghosts_json(
 def _validate(data: dict) -> None:
     if data.get("version") != GHOSTS_VERSION:
         raise ValueError(
-            f"Unsupported ghosts.json version: {data.get('version')} "
+            f"Unsupported {GHOSTS_FILENAME} version: {data.get('version')} "
             f"(expected {GHOSTS_VERSION})"
         )
     if "groups" not in data or not isinstance(data["groups"], list):
-        raise ValueError("ghosts.json: missing or invalid 'groups' field")
+        raise ValueError(f"{GHOSTS_FILENAME}: missing or invalid 'groups' field")

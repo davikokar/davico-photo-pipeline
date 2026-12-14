@@ -43,8 +43,8 @@ cd src
 python run.py process /path/to/session_jpgs --raw-dir /path/to/session_raws --session-root /path/to/sessions
 
 # 3. When the pipeline pauses at the grouping review point:
-#    - open the generated groups_review.html in a browser
-#    - adjust the grouping, export a corrected groups_NNN.json into the session dir
+#    - open the generated 01_grouping_review.html in a browser
+#    - adjust the grouping, export a corrected 01_grouping_NNN.json into the session dir
 #    - return to the terminal: answer 'r' to reload and re-check, 'y' to continue
 #      ('n' stops; `python run.py resume <session_dir>` brings you back to the review)
 ```
@@ -67,8 +67,23 @@ Canon-only.
 | `hdr+panorama` | multiple HDR brackets forming a panorama   |
 
 **Session** — a run against one input folder. Lives under `workspace/<session_id>/`
-and contains `state.json`, versioned `groups_NNN.json`, logs, and intermediate
+and contains `state.json`, versioned `01_grouping_NNN.json`, logs, and intermediate
 outputs.
+
+**Session artifacts** — all files and folders written by one step share a base name,
+prefixed with a two-digit number that follows the execution order (defined in
+`src/pipeline/artifacts.py`):
+
+| Step / sub-step     | Artifacts                                                                 |
+|---------------------|---------------------------------------------------------------------------|
+| grouping            | `01_grouping_NNN.json`, `01_grouping_review.html`                         |
+| raw_to_jpg          | `02_hdr_raw_conversion.json`, `02_hdr_raw_conversion/`                    |
+| align, exif_restore | `03_hdr_alignment.json`, `03_hdr_alignment/`                              |
+| ghost_detection     | `04_hdr_ghost_detection.json`, `04_hdr_ghost_detection/`                  |
+| hdr_merge           | `05_hdr_merging.json`, `05_hdr_merging/`                                  |
+| ghost_application   | `06_hdr_ghost_removal.json`, `06_hdr_ghost_removal/`                      |
+| hdr_mix_prepare, hdr_results_mixer | `07_hdr_mixing.json`, `07_hdr_mixing/`, `07_hdr_mixing_settings.json`, `07_hdr_mixing_settings_NNN.json`, `07_hdr_mixing_review.html` |
+| sensor_dust         | `08_dust_detection.json`, `08_dust_detection/`, `08_dust_detection_NNN.json`, `08_dust_detection_review.html` |
 
 **Review points** — the pipeline stops for manual confirmation at:
 `after_grouping`, `after_hdr`, `after_final`.
@@ -89,7 +104,7 @@ ghost_detection     (terrestrial HDR + RAW available)
 hdr_merge           (HDR groups only)
 ghost_application   (HDR groups with a ghost map)
 hdr_mix_prepare     (HDR groups; sky detection + previews for the mix review)
-  └─ human review (hdr_mix_review.html: ground/sky opacity per style, per image)
+  └─ human review (07_hdr_mixing_review.html: ground/sky opacity per style, per image)
 hdr_results_mixer   (HDR groups; blends styles with the reviewed opacities)
 sensor_dust         (terrestrial groups; dust detection on reference images)
 stitch              (panorama groups only)
@@ -107,9 +122,9 @@ central (middle-exposure / reference) shot is identified.
 Grouping uses EXIF timing, focal length and EV variation, plus an optional visual
 panorama check (LoFTR feature matching + MAGSAC++ homography) to confirm overlap.
 
-The step writes a versioned `groups_NNN.json` and an interactive
-`groups_review.html`. The pipeline pauses so the user can correct the grouping and
-drop a new `groups_NNN.json` into the session directory; the highest-numbered file
+The step writes a versioned `01_grouping_NNN.json` and an interactive
+`01_grouping_review.html`. The pipeline pauses so the user can correct the grouping and
+drop a new `01_grouping_NNN.json` into the session directory; the highest-numbered file
 is used downstream.
 
 ### 2. RAW → JPG conversion
@@ -176,12 +191,12 @@ merged.
 
 Outputs in the session directory:
 
-- `dust_detection.json` — per group and image: camera, `imgsz`, and the spots (centre,
+- `08_dust_detection.json` — per group and image: camera, `imgsz`, and the spots (centre,
   size, confidence, which `imgsz` found them, review status).
-- `dust_detection/` — one overlay per image (numbered circles) and, in `crops/`, one
+- `08_dust_detection/` — one overlay per image (numbered circles) and, in `crops/`, one
   crop per spot: original on the left, contrast-stretched on the right.
-- `dust_detection.html` — review page: mark each spot as dust / not dust and export
-  `dust_detection_NNN.json` into the session directory.
+- `08_dust_detection_review.html` — review page: mark each spot as dust / not dust and export
+  `08_dust_detection_NNN.json` into the session directory.
 
 ### 7. Stitching & finishing
 
@@ -393,8 +408,8 @@ The grouping integration test requires two parameters to be set:
 - output_folder: where the grouping output should be saved.
 
 The output of this integration test will consists of:
-- groups_001.json: contains the grouped images information in JSON format.
-- review.html: an HTML file for reviewing the grouped images.
+- 01_grouping_001.json: contains the grouped images information in JSON format.
+- 01_grouping_review.html: an HTML file for reviewing the grouped images.
 - state.json: a JSON file representing the current state of the session.
 
 The second step is the HDR processing step, that consists in multiple sub-steps:
@@ -416,10 +431,10 @@ The raw_to_jpg sub-step:
 The output of this sub-step will consist of the converted JPG images in the specified output folder.
 
 The third step is the sensor dust step, tested in `test/integration/test_sensor_dust_detection.py`.
-It requires `session_dir` to point to a session with a `groups_NNN.json` whose `input_dir`
+It requires `session_dir` to point to a session with a `01_grouping_NNN.json` whose `input_dir`
 still contains the JPGs. It runs the real model by default; with `mock_detector=True` the
 inference is replaced by one fake spot per image. The output consists of
-`dust_detection.json`, `dust_detection.html` and the overlays and crops in `dust_detection/`.
+`08_dust_detection.json`, `08_dust_detection_review.html` and the overlays and crops in `08_dust_detection/`.
 
 ### Run the whole process
 

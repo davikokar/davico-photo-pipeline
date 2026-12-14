@@ -9,7 +9,7 @@ The page embeds all thumbnails as base64 and provides:
   - Group deletion
   - Break a bracket into individual shots (for misdetected HDR sequences)
   - Extract a bracket to a new group inserted immediately below
-  - Export to JSON (downloads a new groups_NNN.json file)
+  - Export to JSON (downloads a new 01_grouping_NNN.json file)
 
 The exported JSON follows the same format as groups_io.py and can be
 placed directly in the session directory to be picked up by the pipeline.
@@ -22,6 +22,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from pipeline.artifacts import GROUPING
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -105,7 +106,7 @@ def generate_review_html(
     # Embed the initial groups state and thumbnails as JSON in the HTML
     groups_json_str = json.dumps(groups_data, ensure_ascii=False)
     thumb_map_str = json.dumps(thumb_map, ensure_ascii=False)
-    next_version_str = f"{next_version:03d}"
+    export_filename = f"{GROUPING}_{next_version:03d}.json"
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -385,7 +386,7 @@ def generate_review_html(
   <span class="session-id">{session_id}</span>
   <div class="toolbar">
     <button onclick="addGroup()">+ New Group</button>
-    <button class="primary" onclick="exportJSON()">↓ Export groups_{next_version_str}.json</button>
+    <button class="primary" onclick="exportJSON()">↓ Export {export_filename}</button>
   </div>
 </header>
 
@@ -398,7 +399,7 @@ def generate_review_html(
 const THUMBS    = {thumb_map_str};
 const SESSION   = {json.dumps(session_id)};
 const INPUT_DIR = {json.dumps(str(input_dir))};
-const NEXT_VER  = "{next_version_str}";
+const EXPORT_FILENAME = {json.dumps(export_filename)};
 
 let groups = {groups_json_str};
 
@@ -750,10 +751,10 @@ function exportJSON() {{
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
   a.href     = url;
-  a.download = `groups_${{NEXT_VER}}.json`;
+  a.download = EXPORT_FILENAME;
   a.click();
   URL.revokeObjectURL(url);
-  toast(`Exported groups_${{NEXT_VER}}.json — place it in your session directory`, 'ok');
+  toast(`Exported ${{EXPORT_FILENAME}} — place it in your session directory`, 'ok');
 }}
 
 

@@ -38,7 +38,7 @@ def _fake_detect_dust_spots(image, model, imgsz_list, confidence):
 @pytest.mark.parametrize("mock_detector", [False])
 @pytest.mark.parametrize("session_dir", ["C:\\Temp\\pipeline_tests\\output\\20261211_155025"])
 def test_sensor_dust_detection_integration(session_dir, mock_detector):
-    """Requires a session with a ``groups_NNN.json`` whose ``input_dir`` still holds the JPGs.
+    """Requires a session with a ``01_grouping_NNN.json`` whose ``input_dir`` still holds the JPGs.
 
     Runs the real KlarSky model unless ``mock_detector=True``, which replaces inference
     with one fake spot per image to test the JSON, overlay, crop and HTML outputs only.
@@ -48,7 +48,7 @@ def test_sensor_dust_detection_integration(session_dir, mock_detector):
     state = SessionState(workspace=session_path.parent, session_id=session_path.name)
 
     groups_payload = load_latest_groups_json(state.session_dir)
-    assert groups_payload is not None, "groups_NNN.json not found — run the grouping step first"
+    assert groups_payload is not None, "01_grouping_NNN.json not found — run the grouping step first"
     sources = config["steps"]["sensor_dust"]["dust_detection"]["capture_sources"]
     groups = [g for g in groups_payload["groups"] if g.get("capture_source", "terrestrial") in sources]
     assert groups, "no groups with a configured capture source — nothing to test"
@@ -57,11 +57,11 @@ def test_sensor_dust_detection_integration(session_dir, mock_detector):
     with patch(detect_target, side_effect=_fake_detect_dust_spots) if mock_detector else _noop_context():
         for group in groups:
             output = run_group(group_id=group["id"], session_dir=state.session_dir, config=config, log=logger)
-            assert output is not None and output.exists(), f"dust_detection.json not written for {group['id']}"
+            assert output is not None and output.exists(), f"08_dust_detection.json not written for {group['id']}"
 
     detection = load_dust_detection_json(state.session_dir)
-    assert detection is not None, "dust_detection.json not found after processing"
-    assert (state.session_dir / REVIEW_HTML_FILENAME).exists(), "dust_detection.html not written"
+    assert detection is not None, "08_dust_detection.json not found after processing"
+    assert (state.session_dir / REVIEW_HTML_FILENAME).exists(), "08_dust_detection_review.html not written"
 
     detected_by_id = {g["id"]: g for g in detection["groups"]}
     for group in groups:

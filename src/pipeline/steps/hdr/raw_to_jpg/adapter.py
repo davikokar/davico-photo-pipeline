@@ -4,7 +4,7 @@ Bridges the pure converter worker to the orchestrator and SessionState:
   1. Reads raw_dir from the session (skips the step if not configured)
   2. Loads the latest groups JSON
   3. Resolves config (dpp4cli, recipes, raw extensions)
-  4. For each group: plans, executes, writes payload to raw_conversions.json
+  4. For each group: plans, executes, writes payload to 02_hdr_raw_conversion.json
   5. Marks the raw_to_jpg step as done in SessionState
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from pathlib import Path
 
+from pipeline.artifacts import HDR_RAW_CONVERSION
 from pipeline.state import SessionState
 from pipeline.steps.grouping.groups_io import load_latest_groups_json
 from pipeline.steps.hdr.raw_to_jpg.converter import (
@@ -31,7 +32,7 @@ from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-RAW_TO_JPG_OUTPUT_SUBDIR = "raw_to_jpg"
+RAW_TO_JPG_OUTPUT_SUBDIR = HDR_RAW_CONVERSION
 
 
 def run(
@@ -46,7 +47,7 @@ def run(
     :param dict config: Full pipeline configuration
     :param log: Optional logger
     :param group_ids: Restrict processing to these groups (all groups if ``None``)
-    :return: Path to raw_conversions.json, or None if the step was skipped
+    :return: Path to 02_hdr_raw_conversion.json, or None if the step was skipped
     :rtype: Path | None
     """
     log = log or logger

@@ -4,7 +4,7 @@ Grouping step adapter.
 Bridges the pure grouper worker to the orchestrator and session state:
   1. Calls run_grouper() on the session's input folder
   2. Registers the detected groups in SessionState
-  3. Writes the versioned groups_NNN.json checkpoint
+  3. Writes the versioned 01_grouping_NNN.json checkpoint
   4. Generates the interactive HTML review page
 
 This is the single entry point the orchestrator should call for the
@@ -17,6 +17,7 @@ from pipeline.state import SessionState
 from pipeline.steps.grouping.grouper import PanoramaGroup, run_grouper
 from pipeline.steps.grouping.groups_html import generate_review_html
 from pipeline.steps.grouping.groups_io import (
+    REVIEW_HTML_FILENAME,
     _next_version_number,
     panorama_groups_to_json,
     save_groups_json,
@@ -85,7 +86,7 @@ def _export_groups(
     json_path = save_groups_json(groups_data, session_dir, session_id, str(input_dir))
 
     next_ver = _next_version_number(session_dir)
-    html_path = session_dir / "groups_review.html"
+    html_path = session_dir / REVIEW_HTML_FILENAME
     generate_review_html(
         groups_data=groups_data,
         input_dir=input_dir,

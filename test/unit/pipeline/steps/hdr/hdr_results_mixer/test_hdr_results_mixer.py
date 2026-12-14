@@ -147,18 +147,18 @@ class TestSkyMask:
 
 
 def _write_session(session_dir) -> np.ndarray:
-    """Write three style merges (base carries a sky scene, others are flat) and hdr_merges.json."""
+    """Write three style merges (base carries a sky scene, others are flat) and 05_hdr_merging.json."""
     scene = _sky_scene()
-    merges_dir = session_dir / "merged_hdrs" / "group_001"
+    merges_dir = session_dir / "05_hdr_merging" / "group_001"
     merges_dir.mkdir(parents=True)
     style_values = {"photographic": 0.0, "natural": 1.0, "realistic": 0.5}
     merges = []
     for style, value in style_values.items():
         image = scene if style == "photographic" else np.full_like(scene, value)
         cv2.imwrite(str(merges_dir / f"{style}.png"), np.round(image * 255).astype(np.uint8))
-        merges.append({"style": style, "source_set": "originals", "relative_path": f"merged_hdrs/group_001/{style}.png"})
+        merges.append({"style": style, "source_set": "originals", "relative_path": f"05_hdr_merging/group_001/{style}.png"})
 
-    (session_dir / "hdr_merges.json").write_text(
+    (session_dir / "05_hdr_merging.json").write_text(
         json.dumps(
             {
                 "version": 1,
@@ -198,8 +198,8 @@ def test_prepare_writes_settings_previews_and_review_page(tmp_path):
 
     output = prepare_group("group_001", tmp_path, MIXER_CONFIG)
 
-    assert output == tmp_path / "hdr_mix_settings.json"
-    assert (tmp_path / "hdr_mix_review.html").exists()
+    assert output == tmp_path / "07_hdr_mixing_settings.json"
+    assert (tmp_path / "07_hdr_mixing_review.html").exists()
     settings, reviewed = load_mix_settings(tmp_path)
     assert reviewed is None
     bracket = settings["groups"][0]["brackets"][0]
@@ -224,9 +224,9 @@ def test_run_group_mixes_with_default_settings(tmp_path):
 
     output = run_group("group_001", tmp_path, MIXER_CONFIG)
 
-    assert output == tmp_path / "hdr_mixes.json"
+    assert output == tmp_path / "07_hdr_mixing.json"
     group = load_hdr_mixes_json(tmp_path)["groups"][0]
-    assert group["settings_file"] == "hdr_mix_settings.json"
+    assert group["settings_file"] == "07_hdr_mixing_settings.json"
     bracket = group["brackets"][0]
     assert [layer["style"] for layer in bracket["layers"]] == ["photographic", "natural"]
 
@@ -241,20 +241,20 @@ def test_run_group_mixes_with_default_settings(tmp_path):
 
 
 def test_run_group_uses_latest_reviewed_settings(tmp_path):
-    """Opacities from the highest hdr_mix_settings_NNN.json override the defaults."""
+    """Opacities from the highest 07_hdr_mixing_settings_NNN.json override the defaults."""
     _write_session(tmp_path)
     prepare_group("group_001", tmp_path, MIXER_CONFIG)
 
-    reviewed = json.loads((tmp_path / "hdr_mix_settings.json").read_text(encoding="utf-8"))
+    reviewed = json.loads((tmp_path / "07_hdr_mixing_settings.json").read_text(encoding="utf-8"))
     layers = reviewed["groups"][0]["brackets"][0]["layers"]
     layers[1].update(ground=0, sky=0)
     layers[2].update(ground=100, sky=100)
-    (tmp_path / "hdr_mix_settings_001.json").write_text(json.dumps(reviewed), encoding="utf-8")
+    (tmp_path / "07_hdr_mixing_settings_001.json").write_text(json.dumps(reviewed), encoding="utf-8")
 
     run_group("group_001", tmp_path, MIXER_CONFIG)
 
     group = load_hdr_mixes_json(tmp_path)["groups"][0]
-    assert group["settings_file"] == "hdr_mix_settings_001.json"
+    assert group["settings_file"] == "07_hdr_mixing_settings_001.json"
     bracket = group["brackets"][0]
     assert [layer["style"] for layer in bracket["layers"]] == ["photographic", "realistic"]
     mixed = cv2.imread(str(tmp_path / bracket["relative_path"]), cv2.IMREAD_UNCHANGED)

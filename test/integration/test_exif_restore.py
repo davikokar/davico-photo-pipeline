@@ -17,7 +17,7 @@ logger = get_logger("integration_test")
     "session_dir", ["C:\\Temp\\pipeline_tests\\output\\20260520_144910"]
 )
 def test_exif_restore_integration(session_dir):
-    """Requires alignments.json and raw_conversions.json to already exist
+    """Requires 03_hdr_alignment.json and 02_hdr_raw_conversion.json to already exist
     in session_dir (produced by earlier pipeline steps).
 
     Verifies that:
@@ -32,10 +32,10 @@ def test_exif_restore_integration(session_dir):
     state = SessionState(workspace=workspace, session_id=session_id)
 
     alignments = load_alignments_json(state.session_dir)
-    assert alignments is not None, "no alignments.json found in session directory"
+    assert alignments is not None, "no 03_hdr_alignment.json found in session directory"
 
     groups = alignments.get("groups", [])
-    assert groups, "no groups in alignments.json — nothing to test"
+    assert groups, "no groups in 03_hdr_alignment.json — nothing to test"
 
     for group in groups:
         group_id = group["id"]

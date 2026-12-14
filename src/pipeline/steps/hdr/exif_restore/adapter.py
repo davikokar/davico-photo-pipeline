@@ -7,7 +7,7 @@ original raw-converted source images back onto their aligned counterparts,
 ensuring downstream tools (PhotomatixCL, manual HDR merging) see consistent
 metadata across all bracket images.
 
-Updates ``alignments.json`` with ``exif_restored: true`` on each processed
+Updates ``03_hdr_alignment.json`` with ``exif_restored: true`` on each processed
 entry.
 """
 
@@ -17,14 +17,12 @@ import json
 from pathlib import Path
 
 from pipeline.steps.grouping.groups_io import load_latest_groups_json
-from pipeline.steps.hdr.aligner.alignments_io import load_alignments_json
+from pipeline.steps.hdr.aligner.alignments_io import ALIGNMENTS_FILENAME, load_alignments_json
 from pipeline.steps.hdr.exif_restore.restorer import copy_exif_tags
 from pipeline.steps.hdr.raw_to_jpg.raw_conversions_io import load_raw_conversions_json
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-ALIGNMENTS_FILENAME = "alignments.json"
 
 
 # ---------------------------------------------------------------------------
@@ -44,7 +42,7 @@ def run_group(
     :param Path session_dir: Session workspace directory
     :param dict config: Full pipeline configuration
     :param log: Optional logger
-    :return: Path to updated ``alignments.json``, or ``None`` if nothing to do
+    :return: Path to updated ``03_hdr_alignment.json``, or ``None`` if nothing to do
     """
     log = log or logger
     session_dir = Path(session_dir)
@@ -53,7 +51,7 @@ def run_group(
 
     alignments = load_alignments_json(session_dir)
     if alignments is None:
-        log.info("exif_restore: no alignments.json found — skipping")
+        log.info("exif_restore: no %s found — skipping", ALIGNMENTS_FILENAME)
         return None
 
     raw_conversions = load_raw_conversions_json(session_dir)

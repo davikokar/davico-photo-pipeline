@@ -38,7 +38,7 @@ def test_grouper_integration(input_folder, output_folder):
     assert len(pano_groups) > 0, "Grouper produced no groups"
     print(grouping_report(pano_groups))
 
-    # 2. Adapter call — registers groups in state + writes groups_NNN.json + HTML
+    # 2. Adapter call — registers groups in state + writes 01_grouping_NNN.json + HTML
     logger.info("Running grouping adapter...")
     state = SessionState(workspace=workspace, input_dir=str(input_dir))
     json_path, html_path = grouping_adapter.run(state, config={}, log=logger)

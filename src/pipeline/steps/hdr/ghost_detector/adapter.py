@@ -1,9 +1,9 @@
 """Ghost detection step adapter.
 
 Bridges the pure GhostDetector worker to the orchestrator and SessionState:
-  1. Loads ``alignments.json`` from the session directory
+  1. Loads ``03_hdr_alignment.json`` from the session directory
   2. For each bracket: detects ghost masks for every aligned non-reference shot
-  3. Writes mask images and ``ghosts.json``
+  3. Writes mask images and ``04_hdr_ghost_detection.json``
 """
 
 from __future__ import annotations
@@ -14,8 +14,9 @@ import cv2
 import numpy as np
 from pathlib import Path
 
+from pipeline.artifacts import HDR_GHOST_DETECTION
 from pipeline.state import SessionState
-from pipeline.steps.hdr.aligner.alignments_io import load_alignments_json
+from pipeline.steps.hdr.aligner.alignments_io import ALIGNMENTS_FILENAME, load_alignments_json
 from pipeline.steps.hdr.ghost_detector.detector import GhostDetector
 from pipeline.steps.hdr.ghost_detector.ghosts_io import (
     build_bracket_payload,
@@ -26,7 +27,7 @@ from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-GHOSTS_OUTPUT_SUBDIR = "ghosts"
+GHOSTS_OUTPUT_SUBDIR = HDR_GHOST_DETECTION
 
 
 def run(
@@ -41,7 +42,7 @@ def run(
     :param dict config: Full pipeline configuration
     :param log: Optional logger
     :param group_ids: Restrict processing to these groups (all groups if ``None``)
-    :return: Path to ``ghosts.json``, or ``None`` if nothing to do
+    :return: Path to ``04_hdr_ghost_detection.json``, or ``None`` if nothing to do
     :rtype: Path | None
     """
     log = log or logger
@@ -52,7 +53,7 @@ def run(
 
     alignments = load_alignments_json(session_dir)
     if alignments is None:
-        log.info("ghost_detection skipped: alignments.json not found")
+        log.info("ghost_detection skipped: %s not found", ALIGNMENTS_FILENAME)
         return None
 
     detector = _build_detector(detector_cfg)

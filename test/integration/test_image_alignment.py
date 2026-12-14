@@ -20,7 +20,7 @@ logger = get_logger("integration_test")
 def test_aligner_integration(session_dir):
     """
     Args:
-        session_dir: session folder containing raw_conversions.json produced
+        session_dir: session folder containing 02_hdr_raw_conversion.json produced
             by the raw_to_jpg step.
     """
 
@@ -31,4 +31,4 @@ def test_aligner_integration(session_dir):
     state = SessionState(workspace=workspace, session_id=session_id)
 
     output = aligner_adapter.run(state, config=config, log=logger)
-    assert output is not None and output.exists(), "alignments.json was not written"
+    assert output is not None and output.exists(), "03_hdr_alignment.json was not written"

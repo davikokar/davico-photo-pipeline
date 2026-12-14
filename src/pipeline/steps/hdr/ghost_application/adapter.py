@@ -1,30 +1,31 @@
 """Ghost application step adapter.
 
 Bridges the applicator worker to the orchestrator:
-  1. Loads ``hdr_merges.json`` and ``ghosts.json``
+  1. Loads ``05_hdr_merging.json`` and ``04_hdr_ghost_detection.json``
   2. For each bracket with both ``aligned_originals`` and ``noghost`` source sets,
      blends the merge outputs using the ghost mask
-  3. Writes results to ``ghost_applications.json``
+  3. Writes results to ``06_hdr_ghost_removal.json``
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from pipeline.artifacts import HDR_GHOST_REMOVAL
 from pipeline.steps.grouping.groups_io import load_latest_groups_json
-from pipeline.steps.hdr.ghost_detector.ghosts_io import load_ghosts_json
+from pipeline.steps.hdr.ghost_detector.ghosts_io import GHOSTS_FILENAME, load_ghosts_json
 from pipeline.steps.hdr.ghost_application.applicator import apply_ghost_mask
 from pipeline.steps.hdr.ghost_application.ghost_applications_io import (
     build_application_entry,
     build_bracket_payload,
     upsert_group_in_ghost_applications_json,
 )
-from pipeline.steps.hdr.merger.hdr_merges_io import load_hdr_merges_json
+from pipeline.steps.hdr.merger.hdr_merges_io import HDR_MERGES_FILENAME, load_hdr_merges_json
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-GHOST_APPLICATION_OUTPUT_SUBDIR = "ghost_applied"
+GHOST_APPLICATION_OUTPUT_SUBDIR = HDR_GHOST_REMOVAL
 
 
 # ---------------------------------------------------------------------------
@@ -44,7 +45,7 @@ def run_group(
     :param Path session_dir: Session workspace directory
     :param dict config: Full pipeline configuration
     :param log: Optional logger
-    :return: Path to ``ghost_applications.json``, or ``None`` if nothing to apply
+    :return: Path to ``06_hdr_ghost_removal.json``, or ``None`` if nothing to apply
     """
     log = log or logger
     session_dir = Path(session_dir)
@@ -54,11 +55,11 @@ def run_group(
     groups_payload = load_latest_groups_json(session_dir)
 
     if hdr_merges is None:
-        log.info("ghost_application: no hdr_merges.json — skipping %s", group_id)
+        log.info("ghost_application: no %s — skipping %s", HDR_MERGES_FILENAME, group_id)
         return None
 
     if ghosts is None:
-        log.info("ghost_application: no ghosts.json — skipping %s", group_id)
+        log.info("ghost_application: no %s — skipping %s", GHOSTS_FILENAME, group_id)
         return None
 
     merges_group = _find_group(hdr_merges, group_id)

@@ -124,13 +124,13 @@ steps:
     hdr_results_mixer:
       enabled: true
       jpeg_quality: 100
-      preview_width: 1600        # px width of the previews shown in hdr_mix_review.html
+      preview_width: 1600        # px width of the previews shown in 07_hdr_mixing_review.html
       # Which result to use for each style, in order of preference.
       # deghosted = ghost_application output; the others are hdr_merge source sets.
       source_priority: [deghosted, aligned_originals, noghost, originals]
       # Default opacity stack, bottom -> top, in %. sky defaults to ground when omitted.
       # The bottom layer is the opaque base and must be 100/100. Opacities can be
-      # adjusted per image in hdr_mix_review.html before mixing.
+      # adjusted per image in 07_hdr_mixing_review.html before mixing.
       stack:
         - { style: photographic, ground: 100, sky: 100 }
         - { style: natural,      ground: 50,  sky: 60 }

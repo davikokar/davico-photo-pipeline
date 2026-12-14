@@ -1,9 +1,9 @@
 """Persistence for HDR mix settings (per-bracket opacity stacks).
 
-- ``hdr_mix_settings.json``      written by the prepare phase: per bracket, the available
-                                 style layers with default opacities, the sky mask and
-                                 the preview images used by the review page
-- ``hdr_mix_settings_NNN.json``  reviewed versions exported from ``hdr_mix_review.html``
+- ``07_hdr_mixing_settings.json``      written by the prepare phase: per bracket, the available
+                                       style layers with default opacities, the sky mask and
+                                       the preview images used by the review page
+- ``07_hdr_mixing_settings_NNN.json``  reviewed versions exported from ``07_hdr_mixing_review.html``
 
 Only the opacities are taken from reviewed files; paths and masks always come from the
 aggregate, so re-preparing a group never resurrects stale files. Opacities are stored
@@ -17,13 +17,15 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from pipeline.artifacts import HDR_MIXING
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 HDR_MIX_SETTINGS_VERSION = 1
-HDR_MIX_SETTINGS_FILENAME = "hdr_mix_settings.json"
-REVIEW_FILE_PATTERN = re.compile(r"^hdr_mix_settings_(\d+)\.json$")
+HDR_MIX_SETTINGS_BASENAME = f"{HDR_MIXING}_settings"
+HDR_MIX_SETTINGS_FILENAME = f"{HDR_MIX_SETTINGS_BASENAME}.json"
+REVIEW_FILE_PATTERN = re.compile(rf"^{HDR_MIX_SETTINGS_BASENAME}_(\d+)\.json$")
 
 
 def _posix(path: Path | str) -> str:
@@ -104,7 +106,7 @@ def build_settings_bracket(
 
 
 def upsert_group_in_mix_settings_json(session_dir: Path, source_payload: dict, group_payload: dict) -> Path:
-    """Insert or replace one group in the aggregate ``hdr_mix_settings.json``.
+    """Insert or replace one group in the aggregate ``07_hdr_mixing_settings.json``.
 
     :param Path session_dir: Session directory
     :param dict source_payload: Upstream JSON payload — used for session metadata
@@ -157,7 +159,7 @@ def load_mix_settings(session_dir: Path) -> tuple[dict | None, str | None]:
 
 
 def next_review_version(session_dir: Path) -> int:
-    """Return the version number for the next reviewed ``hdr_mix_settings_NNN.json`` (1-based)."""
+    """Return the version number for the next reviewed ``07_hdr_mixing_settings_NNN.json`` (1-based)."""
     return max(_review_files(session_dir), default=0) + 1
 
 

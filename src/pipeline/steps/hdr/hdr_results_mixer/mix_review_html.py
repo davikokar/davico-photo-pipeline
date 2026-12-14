@@ -2,7 +2,7 @@
 
 Shows a live preview of each bracket's mix (composited in the browser from downscaled
 style previews and the sky mask) with ground/sky opacity sliders per style. The export
-button downloads ``hdr_mix_settings_NNN.json``, to be placed in the session directory.
+button downloads ``07_hdr_mixing_settings_NNN.json``, to be placed in the session directory.
 Images are referenced by relative path, so the page must stay in the session directory.
 
 Compositing uses canvas operations only (no pixel reads), so it also works from
@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from pipeline.steps.hdr.hdr_results_mixer.mix_settings_io import HDR_MIX_SETTINGS_BASENAME
+
 
 def generate_review_html(settings: dict, output_path: Path, next_version: int) -> Path:
     """Write the review page for the current mix settings.
@@ -31,7 +33,7 @@ def generate_review_html(settings: dict, output_path: Path, next_version: int) -
     data = json.dumps(settings, ensure_ascii=False).replace("</", "<\\/")
     html = (
         _TEMPLATE.replace("__SESSION__", _escape(str(settings.get("session_id", ""))))
-        .replace("__NEXT_VERSION__", f"{next_version:03d}")
+        .replace("__EXPORT_FILENAME__", f"{HDR_MIX_SETTINGS_BASENAME}_{next_version:03d}.json")
         .replace("__DATA__", data)
     )
     output_path = Path(output_path)
@@ -79,13 +81,13 @@ _TEMPLATE = """<!DOCTYPE html>
 <header>
   <h1>HDR mix review — __SESSION__</h1>
   <span class="muted">Bottom layer is the opaque base; layers above are blended in order.</span>
-  <button class="primary" onclick="exportJson()">Export hdr_mix_settings___NEXT_VERSION__.json</button>
+  <button class="primary" onclick="exportJson()">Export __EXPORT_FILENAME__</button>
 </header>
 <main id="root"></main>
 <script>
 const DATA = __DATA__;
 const DEFAULTS = JSON.parse(JSON.stringify(DATA));
-const NEXT_VERSION = "__NEXT_VERSION__";
+const EXPORT_FILENAME = "__EXPORT_FILENAME__";
 const views = [];
 const boxes = new Map();
 
@@ -319,7 +321,7 @@ function exportJson() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "hdr_mix_settings_" + NEXT_VERSION + ".json";
+  link.download = EXPORT_FILENAME;
   link.click();
   URL.revokeObjectURL(url);
 }

@@ -11,6 +11,7 @@ from pipeline.state import SessionState
 from pipeline.steps.grouping.groups_io import load_latest_groups_json
 from pipeline.steps.hdr.merger.adapter import run_group
 from pipeline.steps.hdr.merger.hdr_merges_io import load_hdr_merges_json
+from pipeline.steps.hdr.raw_to_jpg.raw_conversions_io import RAW_CONVERSIONS_FILENAME
 from pipeline.utils.logger import get_logger
 from run import DEFAULT_CONFIG, load_config
 
@@ -62,7 +63,7 @@ def _fake_subprocess_run(command, **kwargs):
     "session_dir", ["C:\\Temp\\pipeline_tests\\output\\20261211_155025"]
 )
 def test_hdr_merger_integration(session_dir, mock_photomatix):
-    """Requires alignments.json and raw_conversions.json to already exist
+    """Requires 03_hdr_alignment.json and 02_hdr_raw_conversion.json to already exist
     in session_dir (produced by earlier pipeline steps).
 
     When mock_photomatix=True, subprocess.run is replaced with a stub that
@@ -91,7 +92,7 @@ def test_hdr_merger_integration(session_dir, mock_photomatix):
     # Include groups that are explicitly HDR, plus "single" groups that have
     # raw conversions with multiple exposure shots (developed from one RAW).
     raw_conversions = None
-    raw_conv_path = state.session_dir / "raw_conversions.json"
+    raw_conv_path = state.session_dir / RAW_CONVERSIONS_FILENAME
     if raw_conv_path.exists():
         import json
         with open(raw_conv_path, encoding="utf-8") as f:
@@ -126,13 +127,13 @@ def test_hdr_merger_integration(session_dir, mock_photomatix):
                 log=logger,
             )
             assert output is not None and output.exists(), (
-                f"hdr_merges.json was not written for {group['id']}"
+                f"05_hdr_merging.json was not written for {group['id']}"
             )
 
     merges = load_hdr_merges_json(state.session_dir)
-    assert merges is not None, "hdr_merges.json not found after processing"
+    assert merges is not None, "05_hdr_merging.json not found after processing"
     assert len(merges["groups"]) == len(hdr_groups), (
-        f"expected {len(hdr_groups)} groups in hdr_merges.json, "
+        f"expected {len(hdr_groups)} groups in 05_hdr_merging.json, "
         f"got {len(merges['groups'])}"
     )
 

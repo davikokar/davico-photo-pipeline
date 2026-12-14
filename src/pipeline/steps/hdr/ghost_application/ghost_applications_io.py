@@ -1,6 +1,6 @@
 """Versioned persistence for ghost application results.
 
-Reads/writes the aggregate ``ghost_applications.json`` file in the session directory.
+Reads/writes the aggregate ``06_hdr_ghost_removal.json`` file in the session directory.
 """
 
 from __future__ import annotations
@@ -9,12 +9,13 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from pipeline.artifacts import HDR_GHOST_REMOVAL
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 GHOST_APPLICATIONS_VERSION = 1
-GHOST_APPLICATIONS_FILENAME = "ghost_applications.json"
+GHOST_APPLICATIONS_FILENAME = f"{HDR_GHOST_REMOVAL}.json"
 
 
 # ---------------------------------------------------------------------------
@@ -67,7 +68,7 @@ def build_bracket_payload(
 
 
 def load_ghost_applications_json(session_dir: Path) -> dict | None:
-    """Load the aggregate ``ghost_applications.json``, or ``None`` if absent."""
+    """Load the aggregate ``06_hdr_ghost_removal.json``, or ``None`` if absent."""
     path = Path(session_dir) / GHOST_APPLICATIONS_FILENAME
     if not path.exists():
         return None
@@ -82,7 +83,7 @@ def upsert_group_in_ghost_applications_json(
     source_payload: dict,
     group_payload: dict,
 ) -> Path:
-    """Insert or replace one group in the aggregate ``ghost_applications.json``.
+    """Insert or replace one group in the aggregate ``06_hdr_ghost_removal.json``.
 
     :param Path session_dir: Session directory
     :param dict source_payload: Upstream JSON payload — used for session metadata
@@ -118,8 +119,8 @@ def upsert_group_in_ghost_applications_json(
 def _validate(data: dict) -> None:
     if data.get("version") != GHOST_APPLICATIONS_VERSION:
         raise ValueError(
-            f"Unsupported ghost_applications.json version: {data.get('version')} "
+            f"Unsupported {GHOST_APPLICATIONS_FILENAME} version: {data.get('version')} "
             f"(expected {GHOST_APPLICATIONS_VERSION})"
         )
     if "groups" not in data or not isinstance(data["groups"], list):
-        raise ValueError("ghost_applications.json: missing or invalid 'groups' field")
+        raise ValueError(f"{GHOST_APPLICATIONS_FILENAME}: missing or invalid 'groups' field")

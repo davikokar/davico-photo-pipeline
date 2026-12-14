@@ -33,6 +33,8 @@ def _ask(prompt: str, choices: list[str] = ["y", "n"]) -> str:
 
 def _review_grouping(state: SessionState) -> str:
     """Show the current groups and ask for confirmation. Returns 'y', 'n' or 'r'."""
+    from pipeline.steps.grouping.groups_io import REVIEW_HTML_FILENAME
+
     print("\n" + "─" * 60)
     print("REVIEW POINT — Grouping")
     print("─" * 60)
@@ -40,8 +42,8 @@ def _review_grouping(state: SessionState) -> str:
         print(f"\n  {g['id']}  type={g['type']}  source={g.get('capture_source')}")
         for f in g["files"]:
             print(f"    · {f}")
-    print(f"\n  Review page: {state.session_dir / 'groups_review.html'}")
-    print("  To correct: export a new groups_NNN.json into the session dir, then answer 'r'.")
+    print(f"\n  Review page: {state.session_dir / REVIEW_HTML_FILENAME}")
+    print("  To correct: export a new 01_grouping_NNN.json into the session dir, then answer 'r'.")
     return _ask("Proceed with these groups? (y = continue, n = stop, r = reload)", ["y", "n", "r"])
 
 
@@ -183,7 +185,7 @@ class Orchestrator:
     def _confirm_grouping(self) -> bool:
         """Loop on the grouping review until the user confirms or stops."""
         while True:
-            # Picks up a corrected groups_NNN.json exported from the HTML page
+            # Picks up a corrected 01_grouping_NNN.json exported from the HTML page
             self._reload_groups_from_json()
             answer = _review_grouping(self.state)
             if answer == "y":
@@ -232,7 +234,7 @@ class Orchestrator:
             print("REVIEW POINT — HDR mix")
             print("─" * 60)
             print(f"\n  Review page: {self.state.session_dir / REVIEW_HTML_FILENAME}")
-            print("  Adjust the opacities, export hdr_mix_settings_NNN.json into the session dir.")
+            print("  Adjust the opacities, export 07_hdr_mixing_settings_NNN.json into the session dir.")
             print(f"  Opacities in use: {reviewed_file or HDR_MIX_SETTINGS_FILENAME + ' (defaults)'}")
             answer = _ask("Mix with these settings? (y = mix, n = stop, r = re-check)", ["y", "n", "r"])
             if answer != "r":
@@ -281,12 +283,12 @@ class Orchestrator:
         Detect groups, save versioned JSON, generate HTML review page.
 
         After this runs, the session directory will contain:
-          groups_001.json     ← auto-detected groups
-          groups_review.html  ← interactive review/edit page
+          01_grouping_001.json      ← auto-detected groups
+          01_grouping_review.html   ← interactive review/edit page
 
         The pipeline pauses at _review_grouping() so the user can open
         the HTML page, drag-and-drop any corrections, export a new JSON
-        (groups_002.json), drop it in the session directory, then continue.
+        (01_grouping_002.json), drop it in the session directory, then continue.
         The HDR step will automatically use the highest-numbered JSON.
         """
         from pipeline.steps.grouping import adapter as grouping_adapter
@@ -295,7 +297,7 @@ class Orchestrator:
 
     def _reload_groups_from_json(self):
         """
-        Reload groups into state from the most recent groups_NNN.json.
+        Reload groups into state from the most recent 01_grouping_NNN.json.
 
         Called just before HDR merge so that any manual edits made via the
         HTML review tool are picked up automatically.

@@ -6,9 +6,9 @@ and, in a scrolling side column, one collapsible card per spot with its crop
 (original next to a contrast-stretched copy). Each spot can be confirmed or rejected, and
 missed spots can be added by hand ("Add spot": drag right/left to size the circle, click
 to place; stored with ``source: "manual"``). The export button
-downloads ``dust_detection_NNN.json`` with the decisions, to be placed in the session
+downloads ``08_dust_detection_NNN.json`` with the decisions, to be placed in the session
 directory. Images are referenced by relative path, so the page must stay in the session
-directory next to the ``dust_detection/`` folder.
+directory next to the ``08_dust_detection/`` folder.
 """
 
 from __future__ import annotations
@@ -16,15 +16,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from pipeline.artifacts import DUST_DETECTION
 from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 
 def generate_review_html(payload: dict, output_path: Path, next_version: int) -> Path:
-    """Write the review page for the current ``dust_detection.json`` payload.
+    """Write the review page for the current ``08_dust_detection.json`` payload.
 
-    :param dict payload: Content of ``dust_detection.json``
+    :param dict payload: Content of ``08_dust_detection.json``
     :param Path output_path: Where to write the HTML file
     :param int next_version: Version number the exported JSON should carry
     :return: Path to the written HTML file
@@ -33,7 +34,7 @@ def generate_review_html(payload: dict, output_path: Path, next_version: int) ->
     data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     html = (
         _TEMPLATE.replace("__SESSION__", _escape(str(payload.get("session_id", ""))))
-        .replace("__NEXT_VERSION__", f"{next_version:03d}")
+        .replace("__EXPORT_FILENAME__", f"{DUST_DETECTION}_{next_version:03d}.json")
         .replace("__DATA__", data)
     )
     output_path = Path(output_path)
@@ -120,12 +121,12 @@ _TEMPLATE = """<!DOCTYPE html>
   <span id="counts" class="muted"></span>
   <button onclick="setAll('confirmed')">Confirm all</button>
   <button onclick="setAll('rejected')">Reject all</button>
-  <button class="primary" onclick="exportJson()">Export dust_detection___NEXT_VERSION__.json</button>
+  <button class="primary" onclick="exportJson()">Export __EXPORT_FILENAME__</button>
 </header>
 <main id="root"></main>
 <script>
 const DATA = __DATA__;
-const NEXT_VERSION = "__NEXT_VERSION__";
+const EXPORT_FILENAME = "__EXPORT_FILENAME__";
 const MAX_ZOOM = 16;
 const COMPARE_DEFAULT = 50;
 const CLICK_TOLERANCE = 3;
@@ -512,7 +513,7 @@ function exportJson() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "dust_detection_" + NEXT_VERSION + ".json";
+  link.download = EXPORT_FILENAME;
   link.click();
   URL.revokeObjectURL(url);
 }

@@ -3,15 +3,15 @@
 Final HDR sub-step, split around a human review:
 
 ``prepare_group`` (step ``hdr_mix_prepare``)
-  1. Loads ``hdr_merges.json`` (and ``ghost_applications.json`` if present)
+  1. Loads ``05_hdr_merging.json`` (and ``06_hdr_ghost_removal.json`` if present)
   2. Picks, per style, the best available result according to ``source_priority``
   3. Detects the sky on the base layer and writes the full-resolution mask
-  4. Writes downscaled previews and the default opacities to ``hdr_mix_settings.json``
-  5. Regenerates ``hdr_mix_review.html``
+  4. Writes downscaled previews and the default opacities to ``07_hdr_mixing_settings.json``
+  5. Regenerates ``07_hdr_mixing_review.html``
 
 ``run_group`` (step ``hdr_results_mixer``)
   Blends the full-resolution layers with the opacities of the latest reviewed
-  ``hdr_mix_settings_NNN.json`` (defaults if none) and writes ``hdr_mixes.json``.
+  ``07_hdr_mixing_settings_NNN.json`` (defaults if none) and writes ``07_hdr_mixing.json``.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from pipeline.artifacts import HDR_MIXING
 from pipeline.steps.hdr.ghost_application.ghost_applications_io import load_ghost_applications_json
 from pipeline.steps.hdr.hdr_results_mixer.hdr_mixes_io import (
     build_bracket_payload,
@@ -55,8 +56,8 @@ from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-HDR_MIX_OUTPUT_SUBDIR = "mixed_hdrs"
-REVIEW_HTML_FILENAME = "hdr_mix_review.html"
+HDR_MIX_OUTPUT_SUBDIR = HDR_MIXING
+REVIEW_HTML_FILENAME = f"{HDR_MIXING}_review.html"
 # "deghosted" refers to ghost_application outputs; the rest are hdr_merge source sets
 DEFAULT_SOURCE_PRIORITY = ["deghosted", "aligned_originals", "noghost", "originals"]
 DEFAULT_PREVIEW_WIDTH = 1600
@@ -79,7 +80,7 @@ def prepare_group(
     :param Path session_dir: Session workspace directory
     :param dict config: Full pipeline configuration
     :param log: Optional logger
-    :return: Path to ``hdr_mix_settings.json``, or ``None`` if nothing to mix
+    :return: Path to ``07_hdr_mixing_settings.json``, or ``None`` if nothing to mix
     """
     log = log or logger
     session_dir = Path(session_dir)
@@ -247,7 +248,7 @@ def run_group(
     :param Path session_dir: Session workspace directory
     :param dict config: Full pipeline configuration
     :param log: Optional logger
-    :return: Path to ``hdr_mixes.json``, or ``None`` if nothing was mixed
+    :return: Path to ``07_hdr_mixing.json``, or ``None`` if nothing was mixed
     """
     log = log or logger
     session_dir = Path(session_dir)
@@ -283,7 +284,7 @@ def run_group(
 
 
 def _mix_bracket(bracket: dict, session_dir: Path, output_dir: Path, jpeg_quality: int, log) -> dict:
-    """Blend the layers of one bracket and return its ``hdr_mixes.json`` payload."""
+    """Blend the layers of one bracket and return its ``07_hdr_mixing.json`` payload."""
     bracket_index = bracket["index"]
     sky_mask_info = bracket.get("sky_mask")
     layers = parse_stack(bracket["layers"])

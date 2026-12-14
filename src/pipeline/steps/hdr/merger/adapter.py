@@ -4,13 +4,14 @@ Bridges the PhotomatixCL worker to the orchestrator:
   1. Loads upstream JSONs (alignments, raw_conversions, groups)
   2. Determines source images per bracket (RAW-aligned vs JPEG-only)
   3. Calls PhotomatixCL for each (source_set, style) combination
-  4. Writes results to ``hdr_merges.json``
+  4. Writes results to ``05_hdr_merging.json``
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from pipeline.artifacts import HDR_MERGING
 from pipeline.steps.grouping.groups_io import load_latest_groups_json
 from pipeline.steps.hdr.aligner.alignments_io import load_alignments_json
 from pipeline.steps.hdr.merger.hdr_merges_io import (
@@ -29,7 +30,7 @@ from pipeline.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-HDR_MERGE_OUTPUT_SUBDIR = "merged_hdrs"
+HDR_MERGE_OUTPUT_SUBDIR = HDR_MERGING
 
 
 # ---------------------------------------------------------------------------
@@ -49,7 +50,7 @@ def run_group(
     :param Path session_dir: Session workspace directory
     :param dict config: Full pipeline configuration
     :param log: Optional logger
-    :return: Path to ``hdr_merges.json``, or ``None`` if nothing to merge
+    :return: Path to ``05_hdr_merging.json``, or ``None`` if nothing to merge
     """
     log = log or logger
     session_dir = Path(session_dir)
