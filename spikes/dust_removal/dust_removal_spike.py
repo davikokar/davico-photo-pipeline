@@ -56,6 +56,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
+from PIL import Image, JpegImagePlugin
 from torch.hub import download_url_to_file, get_dir
 
 logger = logging.getLogger("dust_removal_spike")
@@ -75,6 +76,7 @@ MIN_COMPONENT_SHARE = 0.2  # shape mask: keep darkened blobs carrying this share
 MIN_PEAK_DEFICIT = 0.003  # below this no spot is visible at the given position
 MASK_THRESHOLD = 0.05  # soft-mask level above which inpainting methods treat pixels as a hole
 PANEL_CELL = 256
+EXIF_ORIENTATION_TAG = 274
 
 
 @dataclass
@@ -460,8 +462,50 @@ def process_image(
 
     for method, cleaned in working.items():
         output = args.output_dir / f"{image_path.stem}_{method}.jpg"
-        cv2.imwrite(str(output), _to_uint8(cleaned), [cv2.IMWRITE_JPEG_QUALITY, 95])
+        save_like_original(output, _to_uint8(cleaned), image_path)
     return {"image": str(image_path), "spots": spots}
+
+
+def save_like_original(path: Path, image: np.ndarray, original_path: Path) -> None:
+    """Write a JPEG with the original's quantization tables, chroma subsampling, EXIF and ICC.
+
+    Re-encoding with the same tables on the same 8x8 block grid leaves untouched areas almost
+    bit-identical, so only the retouched spots change. The pixels are turned back to the stored
+    orientation because ``cv2.imread`` applied the EXIF orientation and the EXIF is copied as-is.
+
+    :param Path path: Destination ``.jpg``
+    :param np.ndarray image: BGR uint8 image in display orientation
+    :param Path original_path: Source image whose encoding settings and metadata are reused
+    """
+    with Image.open(original_path) as source:
+        stored = _undo_orientation(image, source.getexif().get(EXIF_ORIENTATION_TAG, 1))
+        options = {key: source.info[key] for key in ("exif", "icc_profile") if source.info.get(key)}
+        sampling = JpegImagePlugin.get_sampling(source) if source.format == "JPEG" else -1
+        if sampling >= 0:
+            options |= {"qtables": source.quantization, "subsampling": sampling}
+        else:
+            # Not a JPEG (or unknown sampling): highest quality, no chroma subsampling
+            options |= {"quality": 100, "subsampling": 0}
+    Image.fromarray(cv2.cvtColor(stored, cv2.COLOR_BGR2RGB)).save(path, "JPEG", **options)
+
+
+def _undo_orientation(image: np.ndarray, orientation: int) -> np.ndarray:
+    """Inverse of the EXIF orientation transform applied on read."""
+    if orientation == 2:
+        return image[:, ::-1]
+    if orientation == 3:
+        return image[::-1, ::-1]
+    if orientation == 4:
+        return image[::-1]
+    if orientation == 5:
+        return image.transpose(1, 0, 2)
+    if orientation == 6:
+        return cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if orientation == 7:
+        return image.transpose(1, 0, 2)[::-1, ::-1]
+    if orientation == 8:
+        return cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
+    return image
 
 
 def summarize(reports: list[dict], methods: list[str]) -> dict:

@@ -15,6 +15,7 @@ def copy_exif_tags(
     target: Path,
     exiftool_exe: str,
     log=None,
+    exclude: tuple[str, ...] = (),
 ) -> bool:
     """Copy all EXIF/metadata tags from *source* to *target* using exiftool.
 
@@ -22,6 +23,7 @@ def copy_exif_tags(
     :param Path target: Image that will receive the metadata
     :param str exiftool_exe: Path to exiftool executable
     :param log: Optional logger
+    :param tuple exclude: Additional tag names not to copy (e.g. ``ThumbnailImage``)
     :return: ``True`` if the copy succeeded
     """
     log = log or logger
@@ -35,11 +37,14 @@ def copy_exif_tags(
                 # aligned file's actual dimensions differ from the original's
                 # EXIF dimension fields. Force Orientation=Normal and exclude
                 # dimension tags so they aren't overwritten with wrong values.
-                "-Orientation=1",
+                # "#" sets the numeric value; a plain "=1" is read as a print value
+                # and ends up as "Rotate 180".
+                "-Orientation#=1",
                 "--ExifImageWidth",
                 "--ExifImageHeight",
                 "--RelatedImageWidth",
                 "--RelatedImageHeight",
+                *(f"--{tag}" for tag in exclude),
                 "-overwrite_original",
                 str(target),
             ],

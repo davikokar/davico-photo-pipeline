@@ -170,6 +170,14 @@ steps:
         saturation: -30
         contrast: 70
         local_contrast: 100
+    dust_removal:                      # gain correction of the spots confirmed as dust in the review
+      enabled: true
+      search_radius_factor: 1.5        # spot search radius = factor x detected box size ...
+      min_search_radius: 20            # ... but at least this many px
+      edge_fraction: 0.15              # darkening level (fraction of the spot's peak) taken as its edge
+      feather_ratio: 0.3               # soft edge width as a fraction of the spot radius
+      gain_sigma: 3.0                  # px; larger leaves an outline around the spot, smaller removes grain
+      min_darkening: 0.003             # spots darkening the image less than this (0.3%) are left untouched
 
 
   stitch:
@@ -186,7 +194,6 @@ steps:
 
   optics:
     chromatic_aberration: true
-    dust_removal: true
     denoise: true
     denoise_strength: 0.4      # 0.0 - 1.0
 

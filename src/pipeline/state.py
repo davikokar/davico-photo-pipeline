@@ -55,6 +55,7 @@ PIPELINE_STEPS = [
     "hdr_mix_prepare",
     "hdr_results_mixer",
     "sensor_dust",
+    "dust_removal",
     "stitch",
     "geometry",
     "crop",

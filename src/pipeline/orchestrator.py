@@ -8,6 +8,7 @@ manages review points, and handles errors.
 from pathlib import Path
 from typing import Callable
 
+from pipeline.artifacts import DUST_REMOVAL
 from pipeline.state import SessionState, StepStatus, PIPELINE_STEPS
 from pipeline.utils.logger import get_logger, step_logger
 
@@ -65,6 +66,10 @@ def _review_hdr(state: SessionState) -> bool:
                 print(f"    [{gid}] {n['text']}")
     else:
         print("\n  ✅ No ghost issues detected.")
+
+    dust_review = state.session_dir / f"{DUST_REMOVAL}_review.html"
+    if dust_review.exists():
+        print(f"\n  Dust removal review: {dust_review}")
 
     return _ask("Continue to next steps?") == "y"
 
@@ -142,6 +147,13 @@ class Orchestrator:
         for group in self.state.all_groups():
             self._process_group_after_mix_review(group)
 
+        if self._dust_review_pending() and not self._confirm_dust_review():
+            self.logger.warning("User stopped at dust review — use `resume` to continue")
+            return
+
+        for group in self.state.all_groups():
+            self._process_group_after_dust_review(group)
+
         # HDR review point
         if not _review_hdr(self.state):
             self.logger.warning("User aborted after HDR review")
@@ -208,8 +220,13 @@ class Orchestrator:
             self._dispatch_step(group, step)
 
     def _process_group_after_mix_review(self, group: dict):
-        """Run the HDR mix, sensor dust and stitch steps for a group."""
-        for step in ["hdr_results_mixer", "sensor_dust", "stitch"]:
+        """Run the HDR mix and sensor dust detection for a group."""
+        for step in ["hdr_results_mixer", "sensor_dust"]:
+            self._dispatch_step(group, step)
+
+    def _process_group_after_dust_review(self, group: dict):
+        """Run dust removal and stitching for a group."""
+        for step in ["dust_removal", "stitch"]:
             self._dispatch_step(group, step)
 
     def _hdr_mix_pending(self) -> bool:
@@ -237,6 +254,40 @@ class Orchestrator:
             print("  Adjust the opacities, export 07_hdr_mixing_settings_NNN.json into the session dir.")
             print(f"  Opacities in use: {reviewed_file or HDR_MIX_SETTINGS_FILENAME + ' (defaults)'}")
             answer = _ask("Mix with these settings? (y = mix, n = stop, r = re-check)", ["y", "n", "r"])
+            if answer != "r":
+                return answer == "y"
+
+    def _dust_review_pending(self) -> bool:
+        """True if some group has dust detection results but dust removal has not run yet."""
+        return any(
+            self.state.get_step_status(g["id"], "sensor_dust") == StepStatus.DONE
+            and self.state.get_step_status(g["id"], "dust_removal") not in (StepStatus.DONE, StepStatus.SKIPPED)
+            for g in self.state.all_groups()
+        )
+
+    def _confirm_dust_review(self) -> bool:
+        """Loop on the dust detection review until the user confirms or stops."""
+        from pipeline.steps.sensor_dust.dust_detection.adapter import REVIEW_HTML_FILENAME
+        from pipeline.steps.sensor_dust.dust_detection.dust_detection_io import (
+            SPOT_STATUS_CONFIRMED,
+            load_reviewed_dust_detection,
+        )
+
+        while True:
+            detection, reviewed_file = load_reviewed_dust_detection(self.state.session_dir)
+            confirmed = sum(
+                spot.get("status") == SPOT_STATUS_CONFIRMED
+                for group in (detection or {}).get("groups", [])
+                for image in group["images"]
+                for spot in image["spots"]
+            )
+            print("\n" + "─" * 60)
+            print("REVIEW POINT — Sensor dust")
+            print("─" * 60)
+            print(f"\n  Review page: {self.state.session_dir / REVIEW_HTML_FILENAME}")
+            print("  Mark the spots as dust / not dust, export 08_dust_detection_NNN.json into the session dir.")
+            print(f"  Decisions in use: {reviewed_file or 'none yet'} — {confirmed} spot(s) confirmed as dust")
+            answer = _ask("Remove the confirmed spots? (y = remove, n = stop, r = re-check)", ["y", "n", "r"])
             if answer != "r":
                 return answer == "y"
 
@@ -511,6 +562,28 @@ class Orchestrator:
             return None
         return str(result)
 
+    def _run_dust_removal(self, group: dict, log) -> str | None:
+        """Retouch the spots confirmed as dust in the dust detection review."""
+        params = self.config.get("steps", {}).get("sensor_dust", {}).get("dust_removal", {})
+        if not params.get("enabled", True):
+            self.state.step_skip(group["id"], "dust_removal", reason="disabled in config")
+            return None
+        if not self._prerequisite_done(group, "dust_removal", "sensor_dust"):
+            return None
+
+        from pipeline.steps.sensor_dust.dust_removal.adapter import run_group
+
+        result = run_group(
+            group_id=group["id"],
+            session_dir=self.state.session_dir,
+            config=self.config,
+            log=log,
+        )
+        if result is None:
+            self.state.step_skip(group["id"], "dust_removal", reason="no spots confirmed as dust")
+            return None
+        return str(result)
+
     def _run_stitch(self, group: dict, log) -> str | None:
         """Stitch panoramic sequence."""
         if group["type"] not in ("panorama", "hdr+panorama"):
@@ -533,7 +606,7 @@ class Orchestrator:
         return None
 
     def _run_optics(self, group: dict, log) -> str | None:
-        """Chromatic aberration + dust removal + noise reduction."""
+        """Chromatic aberration + noise reduction."""
         # TODO: implement pipeline/steps/optics.py
         log.info("Optics correction (stub)")
         return None

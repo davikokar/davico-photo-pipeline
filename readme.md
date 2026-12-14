@@ -7,7 +7,7 @@ mixed **aerial (DJI)** and **terrestrial (Canon)** shoots.
 Given a folder of photos, the pipeline detects how the shots relate to each other
 (single, HDR bracket, panorama, or HDR-within-panorama), then drives them through
 RAW conversion, alignment, ghost detection, HDR merging, ghost application,
-sensor dust detection, panorama stitching and final finishing (geometry, crop, optics, color, cleanup).
+sensor dust detection and removal, panorama stitching and final finishing (geometry, crop, optics, color, cleanup).
 
 The pipeline is **session-based** and **resumable**: every step records its status in
 `state.json`, so an interrupted run can be resumed and any single step can be
@@ -84,6 +84,7 @@ prefixed with a two-digit number that follows the execution order (defined in
 | ghost_application   | `06_hdr_ghost_removal.json`, `06_hdr_ghost_removal/`                      |
 | hdr_mix_prepare, hdr_results_mixer | `07_hdr_mixing.json`, `07_hdr_mixing/`, `07_hdr_mixing_settings.json`, `07_hdr_mixing_settings_NNN.json`, `07_hdr_mixing_review.html` |
 | sensor_dust         | `08_dust_detection.json`, `08_dust_detection/`, `08_dust_detection_NNN.json`, `08_dust_detection_review.html` |
+| dust_removal        | `09_dust_removal.json`, `09_dust_removal/`, `09_dust_removal_review.html` |
 
 **Review points** — the pipeline stops for manual confirmation at:
 `after_grouping`, `after_hdr`, `after_final`.
@@ -107,6 +108,8 @@ hdr_mix_prepare     (HDR groups; sky detection + previews for the mix review)
   └─ human review (07_hdr_mixing_review.html: ground/sky opacity per style, per image)
 hdr_results_mixer   (HDR groups; blends styles with the reviewed opacities)
 sensor_dust         (terrestrial groups; dust detection on reference images)
+  └─ human review (08_dust_detection_review.html: dust / not dust per spot)
+dust_removal        (groups with spots confirmed as dust; 09_dust_removal_review.html to check the result)
 stitch              (panorama groups only)
   └─ human review (post-HDR)
 geometry → crop → optics → color → cleanup
@@ -174,10 +177,16 @@ By default three styles are generated per group: **natural**, **realistic** and
 
 Blends the "normal" and "noghost" merges using the ghost map produced in step 3.
 
+The **HDR mix** (`hdr_results_mixer`) then blends the styles with the reviewed opacities. JPEG
+results are written at `jpeg_quality` without chroma subsampling (4:4:4), and the camera
+metadata of the bracket's original reference shot (camera, lens, exposure, date, GPS) is
+copied onto them with exiftool, with the orientation set to normal and without the embedded
+thumbnail of the single exposure.
+
 ### 6. Sensor dust
 
 Detects spots caused by dust on the camera sensor (interchangeable-lens cameras;
-aerial groups are skipped via `capture_sources`). Removal is not implemented yet.
+aerial groups are skipped via `capture_sources`), then removes the spots confirmed in the review.
 
 Detection runs on the **reference images**: the reference shot of each HDR bracket,
 and every shot of single and panorama groups. The reference shot is never warped by
@@ -197,6 +206,41 @@ Outputs in the session directory:
   crop per spot: original on the left, contrast-stretched on the right.
 - `08_dust_detection_review.html` — review page: mark each spot as dust / not dust and export
   `08_dust_detection_NNN.json` into the session directory.
+
+The pipeline pauses after detection. Export the decisions from the review page, then answer
+`y` to remove the spots confirmed as dust (`r` re-reads the exported file, `n` stops).
+
+**Removal** (`dust_removal`) cleans the image the spots belong to in the final result: the HDR
+mix output (`07_hdr_mixing/`) for HDR brackets, the original image for single and panorama shots.
+Dust only dims the scene by a few percent, so each spot is removed by **gain correction**
+rather than repainted:
+
+1. the spot-free background is estimated from the surroundings (a quadratic surface for the
+   gradient plus a blur that ignores the spot);
+2. the spot's shape is taken from the measured darkening, so rings and crescents are followed
+   (limited to 0.75× the detected box size, so nearby dark clouds are not treated as dust);
+3. the smooth darkening is divided out, keeping the grain and texture under the spot.
+
+Spots that darken the image by less than `min_darkening` on average are left untouched and
+reported as `skipped`. Inpainting (OpenCV, LaMa) was compared in the
+[dust removal spike](#dust-removal-spike) and left visible patches.
+
+JPEGs are re-encoded with the source's own quantization tables and chroma subsampling, and
+keep its EXIF and ICC profile, so the areas outside the spots stay almost unchanged; 16-bit
+TIFF mixes are written losslessly.
+
+Outputs in the session directory:
+
+- `09_dust_removal.json` — per group and image: the cleaned source, the output, and per spot
+  its status (`removed` / `skipped`), radius and mean darkening before and after.
+- `09_dust_removal/<group_id>/<stem>_dedusted.<ext>` — the cleaned images.
+- `09_dust_removal/crops/` — one crop per spot: before | after on top, the same
+  contrast-stretched below.
+- `09_dust_removal/review/` — a high-contrast copy of each cleaned image.
+- `09_dust_removal_review.html` — review page: each cleaned image at full window width (drag
+  right/left to zoom), split by a draggable line from its high-contrast copy where leftovers
+  stand out, with circles around the removed spots (`Circles: on/off` button or the `C` key).
+  Its path is printed at the next review point.
 
 ### 7. Stitching & finishing
 
@@ -257,7 +301,8 @@ Notes:
   into it; if omitted, `pipeline.workspace` is used).
 - Valid `--step` values match the pipeline steps: `grouping`, `raw_to_jpg`,
   `align`, `exif_restore`, `ghost_detection`, `hdr_merge`, `ghost_application`,
-  `hdr_mix_prepare`, `hdr_results_mixer`, `sensor_dust`, `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup`.
+  `hdr_mix_prepare`, `hdr_results_mixer`, `sensor_dust`, `dust_removal`, `stitch`, `geometry`, `crop`, `optics`,
+  `color`, `cleanup`.
 
 ---
 
@@ -281,6 +326,9 @@ Key sections:
 - `steps.sensor_dust.dust_detection` — enable/disable, capture sources to analyse,
   model path, confidence threshold, and the inference sizes (`imgsz`) per camera model
   (`cameras`, keyed by EXIF model; `default_imgsz` for unlisted cameras).
+- `steps.sensor_dust.dust_removal` — enable/disable and the gain-correction tuning: search
+  radius, spot edge level, feather, attenuation blur (`gain_sigma`) and the minimum darkening
+  below which a spot is left untouched.
 - `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup` — finishing options.
 - `notifications`, `review_points` — completion notifications and which review
   checkpoints are active.
@@ -371,7 +419,7 @@ src/
                          # ghost_application, exif_restore
       sensor_dust/
         dust_detection/  # KlarSky detector, IO, review HTML
-        dust_removal/    # spot retouching (not implemented yet)
+        dust_removal/    # gain-correction retouching, IO
     utils/               # exif, logging
   models/klarsky/        # bundled KlarSky weights + licence (AGPL-3.0)
 docs/json_examples/      # sample group JSON per step
@@ -436,6 +484,13 @@ still contains the JPGs. It runs the real model by default; with `mock_detector=
 inference is replaced by one fake spot per image. The output consists of
 `08_dust_detection.json`, `08_dust_detection_review.html` and the overlays and crops in `08_dust_detection/`.
 
+Dust removal is tested in `test/integration/test_sensor_dust_removal.py`. It needs
+`08_dust_detection.json` and a reviewed `08_dust_detection_NNN.json` in the session (with
+`confirm_all=True` every detected spot is treated as dust instead), plus `07_hdr_mixing.json`
+for HDR groups. `test_sensor_dust_removal_single_image` cleans one image using the
+`<stem>_dust_spots.json` written by the single-image detection test and writes
+`<stem>_dedusted.jpg` next to it.
+
 ### Run the whole process
 
 python run.py --config config/pipeline.yaml process C:/Temp/pipeline_tests/canon/original --raw-dir C:/Temp/pipeline_tests/canon/raw --session-root C:/Temp/pipeline_tests/output
@@ -493,7 +548,8 @@ the default, follows rings and crescents; `--mask disc` uses a simple disc), the
 Outputs: one comparison panel per spot (top row as-is, bottom row contrast-stretched), a
 `report.json` with the remaining darkening (`residual`) and the grain ratio against the
 surroundings (`grain`, 1 = unchanged), and with `--save-full` one cleaned full-size image per
-method.
+method. The cleaned images reuse the original's JPEG quantization tables, chroma subsampling,
+EXIF and ICC profile, so the untouched areas are almost unchanged.
 
 ```bash
 cd spikes/dust_removal

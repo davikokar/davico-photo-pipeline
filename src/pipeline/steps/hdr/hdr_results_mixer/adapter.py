@@ -11,7 +11,9 @@ Final HDR sub-step, split around a human review:
 
 ``run_group`` (step ``hdr_results_mixer``)
   Blends the full-resolution layers with the opacities of the latest reviewed
-  ``07_hdr_mixing_settings_NNN.json`` (defaults if none) and writes ``07_hdr_mixing.json``.
+  ``07_hdr_mixing_settings_NNN.json`` (defaults if none), writes the result without chroma
+  subsampling, copies the camera metadata of the bracket's original reference shot onto it
+  (exiftool) and writes ``07_hdr_mixing.json``.
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ import cv2
 import numpy as np
 
 from pipeline.artifacts import HDR_MIXING
+from pipeline.steps.grouping.groups_io import load_latest_groups_json
+from pipeline.steps.hdr.exif_restore.restorer import copy_exif_tags
 from pipeline.steps.hdr.ghost_application.ghost_applications_io import load_ghost_applications_json
 from pipeline.steps.hdr.hdr_results_mixer.hdr_mixes_io import (
     build_bracket_payload,
@@ -263,11 +267,14 @@ def run_group(
     settings_file = reviewed_file or HDR_MIX_SETTINGS_FILENAME
     log.info("hdr_results_mixer: using opacities from %s", settings_file)
     output_dir = session_dir / HDR_MIX_OUTPUT_SUBDIR / group_id
+    originals = _original_references(load_latest_groups_json(session_dir), group_id)
+    exiftool_exe = config.get("grouper", {}).get("exitool_exe", "exiftool")
 
-    bracket_payloads = [
-        _mix_bracket(bracket, session_dir, output_dir, jpeg_quality, log)
-        for bracket in settings_group["brackets"]
-    ]
+    bracket_payloads = []
+    for bracket in settings_group["brackets"]:
+        payload = _mix_bracket(bracket, session_dir, output_dir, jpeg_quality, log)
+        _copy_metadata(originals.get(bracket["index"]), session_dir / payload["relative_path"], exiftool_exe, log)
+        bracket_payloads.append(payload)
 
     aggregate_path = upsert_group_in_hdr_mixes_json(
         session_dir=session_dir,
@@ -345,6 +352,36 @@ def _layer_entry(settings_layer: dict, layer: MixLayer) -> dict:
         ground=round(layer.ground * 100, 1),
         sky=round(layer.sky * 100, 1),
     )
+
+
+def _original_references(groups_payload: dict | None, group_id: str) -> dict[int, Path]:
+    """Original reference shot of each bracket, keyed by bracket index.
+
+    Neither the Photomatix results nor the aligned reference carry the camera EXIF, so the
+    metadata is taken from the shot in the session input directory.
+    """
+    group = _find_group(groups_payload, group_id)
+    if group is None:
+        return {}
+    input_dir = Path(groups_payload.get("input_dir", ""))
+    references = {}
+    for position, bracket in enumerate(group.get("brackets", [])):
+        shots = bracket.get("shots", [])
+        if shots:
+            # Hand-edited groups JSON may lack the flag — fall back to the middle shot
+            reference = next((shot for shot in shots if shot.get("reference_shot")), shots[len(shots) // 2])
+            references[bracket.get("index", position)] = input_dir / reference["filename"]
+    return references
+
+
+def _copy_metadata(original: Path | None, target: Path, exiftool_exe: str, log) -> None:
+    """Copy the camera metadata of the original reference shot onto the mixed image."""
+    if original is None or not original.exists():
+        log.warning("hdr_results_mixer: original reference of %s not found — no camera metadata", target.name)
+        return
+    # The embedded thumbnail would show the single exposure, not the HDR result
+    if copy_exif_tags(original, target, exiftool_exe, log, exclude=("ThumbnailImage",)):
+        log.info("hdr_results_mixer: metadata of %s copied to %s", original.name, target.name)
 
 
 # ---------------------------------------------------------------------------

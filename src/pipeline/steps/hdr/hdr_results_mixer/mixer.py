@@ -20,6 +20,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image
 
 
 @dataclass(frozen=True)
@@ -105,11 +106,15 @@ def load_image(path: Path) -> tuple[np.ndarray, np.dtype]:
 def save_image(path: Path, image: np.ndarray, dtype: np.dtype, jpeg_quality: int = 100) -> Path:
     """Write a float32 [0, 1] image back with the given dtype.
 
+    JPEGs are written by Pillow without chroma subsampling (4:4:4): OpenCV always halves the
+    colour resolution (4:2:0). Other formats (e.g. 16-bit TIFF) are written losslessly by OpenCV.
+
     :param Path path: Destination file (format from extension)
     :param np.ndarray image: Float32 image in [0, 1]
     :param dtype: Target dtype (e.g. ``uint8`` for JPEG, ``uint16`` for TIFF)
     :param int jpeg_quality: JPEG quality, ignored for other formats
     :return: The written path
+    :raises OSError: If the image cannot be written
     """
     if np.issubdtype(dtype, np.integer):
         max_value = float(np.iinfo(dtype).max)
@@ -118,8 +123,10 @@ def save_image(path: Path, image: np.ndarray, dtype: np.dtype, jpeg_quality: int
         out = np.clip(image, 0.0, 1.0).astype(dtype)
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    params = [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)] if path.suffix.lower() in (".jpg", ".jpeg") else []
-    if not cv2.imwrite(str(path), out, params):
+    if path.suffix.lower() in (".jpg", ".jpeg") and out.dtype == np.uint8:
+        rgb = cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
+        Image.fromarray(rgb).save(path, "JPEG", quality=int(jpeg_quality), subsampling=0)
+    elif not cv2.imwrite(str(path), out):
         raise OSError(f"Failed to write image: {path}")
     return path
 

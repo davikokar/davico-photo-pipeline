@@ -20,6 +20,7 @@ DUST_DETECTION_VERSION = 1
 DUST_DETECTION_FILENAME = f"{DUST_DETECTION}.json"
 REVIEW_FILE_PATTERN = re.compile(rf"^{DUST_DETECTION}_(\d+)\.json$")
 SPOT_STATUS_PENDING = "pending"
+SPOT_STATUS_CONFIRMED = "confirmed"
 
 
 # ---------------------------------------------------------------------------
@@ -109,10 +110,32 @@ def load_dust_detection_json(session_dir: Path) -> dict | None:
     path = Path(session_dir) / DUST_DETECTION_FILENAME
     if not path.exists():
         return None
-    with open(path, encoding="utf-8") as handle:
-        data = json.load(handle)
-    _validate(data)
-    return data
+    return _read(path)
+
+
+def load_reviewed_dust_detection(session_dir: Path) -> tuple[dict | None, str | None]:
+    """Load the detection results with the decisions of the latest reviewed file applied.
+
+    Groups present in the latest ``08_dust_detection_NNN.json`` replace their aggregate entry
+    (they carry the dust / not dust statuses and the manually added spots); groups detected
+    after that export keep their pending spots.
+
+    :param Path session_dir: Session directory
+    :return: ``(detection, reviewed_filename)``; detection is ``None`` if detection has not run,
+        reviewed_filename is ``None`` if nothing was reviewed yet
+    """
+    detection = load_dust_detection_json(session_dir)
+    if detection is None:
+        return None, None
+
+    files = _review_files(session_dir)
+    if not files:
+        return detection, None
+
+    reviewed_path = files[max(files)]
+    reviewed_groups = {group["id"]: group for group in _read(reviewed_path)["groups"]}
+    detection["groups"] = [reviewed_groups.get(group["id"], group) for group in detection["groups"]]
+    return detection, reviewed_path.name
 
 
 def upsert_group_in_dust_detection_json(
@@ -155,19 +178,29 @@ def upsert_group_in_dust_detection_json(
 
 def next_review_version(session_dir: Path) -> int:
     """Return the version number for the next reviewed ``08_dust_detection_NNN.json`` (1-based)."""
-    versions = [
-        int(match.group(1))
+    return max(_review_files(session_dir), default=0) + 1
+
+
+def _review_files(session_dir: Path) -> dict[int, Path]:
+    return {
+        int(match.group(1)): path
         for path in Path(session_dir).iterdir()
         if (match := REVIEW_FILE_PATTERN.match(path.name))
-    ]
-    return max(versions, default=0) + 1
+    }
 
 
-def _validate(data: dict) -> None:
+def _read(path: Path) -> dict:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    _validate(data, path.name)
+    return data
+
+
+def _validate(data: dict, filename: str = DUST_DETECTION_FILENAME) -> None:
     if data.get("version") != DUST_DETECTION_VERSION:
         raise ValueError(
-            f"Unsupported {DUST_DETECTION_FILENAME} version: {data.get('version')} "
+            f"Unsupported {filename} version: {data.get('version')} "
             f"(expected {DUST_DETECTION_VERSION})"
         )
     if "groups" not in data or not isinstance(data["groups"], list):
-        raise ValueError(f"{DUST_DETECTION_FILENAME}: missing or invalid 'groups' field")
+        raise ValueError(f"{filename}: missing or invalid 'groups' field")

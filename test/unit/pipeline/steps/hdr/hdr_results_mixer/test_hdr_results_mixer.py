@@ -1,12 +1,14 @@
 """Unit tests for the HDR results mixer (stack parsing, blending, sky mask, adapter)."""
 
 import json
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 import pytest
+from PIL import Image, JpegImagePlugin
 
-from pipeline.steps.hdr.hdr_results_mixer.adapter import prepare_group, run_group
+from pipeline.steps.hdr.hdr_results_mixer.adapter import _original_references, prepare_group, run_group
 from pipeline.steps.hdr.hdr_results_mixer.hdr_mixes_io import load_hdr_mixes_json
 from pipeline.steps.hdr.hdr_results_mixer.mix_settings_io import load_mix_settings
 from pipeline.steps.hdr.hdr_results_mixer.mixer import (
@@ -111,6 +113,19 @@ def test_load_save_roundtrip_uint16(tmp_path):
     assert dtype == np.uint16 and image.dtype == np.float32
     save_image(tmp_path / "out.png", image, dtype)
     np.testing.assert_array_equal(cv2.imread(str(tmp_path / "out.png"), cv2.IMREAD_UNCHANGED), original)
+
+
+def test_jpeg_saved_without_chroma_subsampling(tmp_path):
+    """JPEGs keep full colour resolution (4:4:4) at the requested quality."""
+    image = _sky_scene()
+
+    save_image(tmp_path / "out.jpg", image, np.dtype(np.uint8), jpeg_quality=100)
+
+    with Image.open(tmp_path / "out.jpg") as written:
+        assert JpegImagePlugin.get_sampling(written) == 0
+        assert sum(written.quantization[0]) == 64  # quality 100: every coefficient step is 1
+    reread = cv2.imread(str(tmp_path / "out.jpg"), cv2.IMREAD_COLOR).astype(np.float32)
+    np.testing.assert_allclose(reread, np.round(image * 255), atol=4)
 
 
 # ---------------------------------------------------------------------------
@@ -265,3 +280,43 @@ def test_steps_without_inputs_return_none(tmp_path):
     config = {"steps": {"hdr": {"hdr_results_mixer": {"stack": [{"style": "natural", "ground": 100}]}}}}
     assert prepare_group("group_001", tmp_path, config) is None
     assert run_group("group_001", tmp_path, config) is None
+
+
+def test_original_references_per_bracket(tmp_path):
+    """The flagged reference shot is used; brackets without the flag fall back to the middle shot."""
+    groups = {
+        "input_dir": str(tmp_path),
+        "groups": [
+            {
+                "id": "group_001",
+                "brackets": [
+                    {"shots": [{"filename": "a1"}, {"filename": "a2", "reference_shot": True}, {"filename": "a3"}]},
+                    {"shots": [{"filename": "b1"}, {"filename": "b2"}, {"filename": "b3"}]},
+                ],
+            }
+        ],
+    }
+
+    assert _original_references(groups, "group_001") == {0: tmp_path / "a2", 1: tmp_path / "b2"}
+    assert _original_references(None, "group_001") == {}
+
+
+def test_run_group_copies_metadata_of_original_reference(tmp_path):
+    """The camera EXIF of the original reference shot is copied onto the mix, without its thumbnail."""
+    _write_session(tmp_path)
+    prepare_group("group_001", tmp_path, MIXER_CONFIG)
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    (input_dir / "IMG_1.JPG").write_bytes(b"")
+    groups = {"version": 2, "input_dir": str(input_dir), "groups": [
+        {"id": "group_001", "brackets": [{"shots": [{"filename": "IMG_1.JPG", "reference_shot": True}]}]}
+    ]}
+    (tmp_path / "01_grouping_001.json").write_text(json.dumps(groups), encoding="utf-8")
+
+    with patch("pipeline.steps.hdr.hdr_results_mixer.adapter.copy_exif_tags", return_value=True) as copy:
+        run_group("group_001", tmp_path, {**MIXER_CONFIG, "grouper": {"exitool_exe": "exiftool.exe"}})
+
+    bracket = load_hdr_mixes_json(tmp_path)["groups"][0]["brackets"][0]
+    source, target, exiftool_exe, _ = copy.call_args.args
+    assert (source, target, exiftool_exe) == (input_dir / "IMG_1.JPG", tmp_path / bracket["relative_path"], "exiftool.exe")
+    assert copy.call_args.kwargs["exclude"] == ("ThumbnailImage",)
