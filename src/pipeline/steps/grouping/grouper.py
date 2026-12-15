@@ -13,11 +13,15 @@ Algorithm overview
 2. Form HDR brackets: consecutive shots within MAX_HDR_GAP seconds
    that show EV variation above EV_VARIATION_THRESHOLD
 3. Group brackets into panorama sequences: consecutive brackets
-   within MAX_PANO_GAP seconds with the same focal length
+   within MAX_PANO_GAP seconds with the same focal length and (if the
+   visual check is enabled) a visual overlap with ANY bracket already in
+   the panorama. Each bracket's (row, col) grid position is derived from
+   the chained overlap offsets.
 4. Classify each final group and register it in SessionState
 """
 
 import statistics
+from dataclasses import dataclass
 from pathlib import Path
 
 from pipeline.state import GroupType
@@ -58,9 +62,9 @@ EV_VARIATION_THRESHOLD: float = 0.8
 # Tolerance when comparing focal lengths across panorama positions (mm)
 FOCAL_LENGTH_TOLERANCE: float = 1.0
 
-# Enable visual overlap check (ORB + RANSAC) to confirm panorama pairs.
+# Enable visual overlap check (LoFTR + MAGSAC++) to confirm panorama pairs.
 # When True, time+focal are pre-filters; the visual check is the final arbiter.
-# When False, behaviour is identical to the original (time+focal only).
+# When False, only time+focal are used and no panorama positions are computed.
 PANO_VISUAL_CHECK: bool = True
 
 
@@ -168,11 +172,31 @@ class Bracket:
         )
 
 
-class PanoramaGroup:
-    """One or more brackets forming a panorama sequence (or a single image)."""
+@dataclass
+class PanoPosition:
+    """Position of a bracket inside a panorama.
 
-    def __init__(self, brackets: list[Bracket]):
+    ``row`` / ``col`` are 0-based grid indices from the top-left.
+    ``offset_x`` / ``offset_y`` are the bracket centre offsets from the
+    top-left-most centre, as fractions of the image width / height.
+    """
+
+    row: int
+    col: int
+    offset_x: float
+    offset_y: float
+
+
+class PanoramaGroup:
+    """One or more brackets forming a panorama sequence (or a single image).
+
+    ``positions`` holds one PanoPosition per bracket (same order as ``brackets``)
+    for panoramas confirmed by the visual check, otherwise None.
+    """
+
+    def __init__(self, brackets: list[Bracket], positions: list[PanoPosition] | None = None):
         self.brackets = brackets
+        self.positions = positions
 
     @property
     def all_shots(self) -> list[ExifData]:
@@ -264,16 +288,21 @@ def _form_panorama_groups(
     Cluster brackets into panorama groups.
 
     A new group starts when any of the following conditions is met:
-      1. Time gap between brackets exceeds max_pano_gap, OR
+      1. Time gap to the previous bracket exceeds max_pano_gap, OR
       2. Focal length changes significantly, OR
-      3. (if PANO_VISUAL_CHECK enabled) Visual overlap check confidently
-         determines the two representative shots are NOT a panoramic pair.
+      3. (if the visual check is enabled) the bracket does not visually
+         overlap with ANY bracket already in the current group.
 
-    Condition 3 uses ORB feature matching + RANSAC homography to verify
-    that consecutive brackets have a valid horizontal or vertical overlap.
-    It only overrides the grouping decision when confidence exceeds
-    PanoCheckConfig.min_confidence_to_override — otherwise the time+focal
-    result stands (graceful fallback for low-texture scenes).
+    Condition 3 compares reference shots with LoFTR + MAGSAC++ (see
+    pano_checker), most recent bracket first, stopping at the first match.
+    Checking every group member (not only the previous bracket) recognises
+    any shooting order: centre-left-right, several rows shot in the same
+    direction, zig-zag, etc. A match only counts when its confidence is at
+    least PanoCheckConfig.min_confidence_to_override.
+
+    Each accepted bracket is placed relative to the bracket it matched, and
+    the resulting offsets are turned into (row, col) grid positions once the
+    group is complete.
     """
     if not brackets:
         return []
@@ -281,15 +310,14 @@ def _form_panorama_groups(
     if log is None:
         log = logger
 
-    # Import here to avoid circular dependency at module load time
     visual_check_enabled = PANO_VISUAL_CHECK and pano_cfg is not None
-    if visual_check_enabled:
-        from pipeline.steps.grouping.pano_checker import (
-            check_panoramic_overlap,
-        )
 
     groups: list[PanoramaGroup] = []
     current: list[Bracket] = [brackets[0]]
+    # Bracket centres relative to the group's first bracket (fractions of image size)
+    offsets: list[tuple[float, float]] = [(0.0, 0.0)]
+    # (direction, |step|) of every accepted visual match, used to size grid cells
+    steps: list[tuple[str, float]] = []
 
     for prev, curr in zip(brackets, brackets[1:]):
         gap = curr.start_time - prev.end_time
@@ -303,45 +331,140 @@ def _form_panorama_groups(
                 else "focal change"
             )
             log.debug(f"  New group: {reason}")
-            groups.append(PanoramaGroup(current))
-            current = [curr]
+            groups.append(_make_group(current, offsets, steps, visual_check_enabled))
+            current, offsets, steps = [curr], [(0.0, 0.0)], []
             continue
 
-        # ── Visual check (optional) ────────────────────────────────────
+        # ── Visual check against every bracket of the current group ───
         if visual_check_enabled:
-            img_a = prev.reference_shot.path
-            img_b = curr.reference_shot.path
-            vc = check_panoramic_overlap(img_a, img_b, cfg=pano_cfg, log=log)
-
-            if vc.confidence >= pano_cfg.min_confidence_to_override:
-                if not vc.is_panoramic_overlap:
-                    log.debug(
-                        f"  New group (visual ✗): {prev.reference_shot.path.name}"
-                        f" ↔ {curr.reference_shot.path.name} — {vc.reason}"
-                    )
-                    groups.append(PanoramaGroup(current))
-                    current = [curr]
-                    continue
-                else:
-                    log.debug(
-                        f"  Same group (visual ✓): {vc.direction} "
-                        f"overlap={vc.overlap_pct:.0f}%"
-                    )
-            else:
-                # Low confidence → treat as NOT panoramic (conservative choice)
+            match = _find_overlapping_bracket(current, curr, pano_cfg, log)
+            if match is None:
                 log.debug(
-                    f"  New group (visual low-conf {vc.confidence:.2f}): "
-                    f"{prev.reference_shot.path.name} ↔ "
-                    f"{curr.reference_shot.path.name} — {vc.reason}"
+                    f"  New group (visual ✗): {curr.reference_shot.path.name} "
+                    f"overlaps none of the {len(current)} bracket(s) in the group"
                 )
-                groups.append(PanoramaGroup(current))
-                current = [curr]
+                groups.append(_make_group(current, offsets, steps, visual_check_enabled))
+                current, offsets, steps = [curr], [(0.0, 0.0)], []
                 continue
+
+            anchor_idx, vc = match
+            anchor_x, anchor_y = offsets[anchor_idx]
+            offsets.append((anchor_x + vc.offset_x, anchor_y + vc.offset_y))
+            step = vc.offset_x if vc.direction == "horizontal" else vc.offset_y
+            steps.append((vc.direction, abs(step)))
 
         current.append(curr)
 
-    groups.append(PanoramaGroup(current))
+    groups.append(_make_group(current, offsets, steps, visual_check_enabled))
     return groups
+
+
+def _make_group(
+    brackets: list[Bracket],
+    offsets: list[tuple[float, float]],
+    steps: list[tuple[str, float]],
+    visual_check_enabled: bool,
+) -> PanoramaGroup:
+    """Build a PanoramaGroup, with grid positions only for visually confirmed panoramas."""
+    positions = None
+    if visual_check_enabled and len(brackets) > 1:
+        positions = _compute_pano_positions(offsets, steps)
+    return PanoramaGroup(brackets, positions)
+
+
+def _find_overlapping_bracket(
+    group: list[Bracket],
+    candidate: Bracket,
+    pano_cfg,  # PanoCheckConfig
+    log,
+):
+    """Find a bracket of ``group`` that visually overlaps ``candidate``.
+
+    Brackets are tried from the most recent to the oldest, since the
+    photographer usually moves to a frame adjacent to the last one.
+
+    :param list[Bracket] group: Brackets already in the panorama
+    :param Bracket candidate: Bracket to test
+    :param PanoCheckConfig pano_cfg: Visual check configuration
+    :param log: Logger
+    :return: (index in ``group``, PanoCheckResult) of the first confident match, or None
+    :rtype: tuple[int, PanoCheckResult] | None
+    """
+    # Imported lazily so torch/kornia are only loaded when the visual check is on
+    from pipeline.steps.grouping.pano_checker import check_panoramic_overlap
+
+    path_b = candidate.reference_shot.path
+    for idx in range(len(group) - 1, -1, -1):
+        path_a = group[idx].reference_shot.path
+        vc = check_panoramic_overlap(path_a, path_b, cfg=pano_cfg, log=log)
+        if vc.is_panoramic_overlap and vc.confidence >= pano_cfg.min_confidence_to_override:
+            log.debug(
+                f"  Same group (visual ✓): {path_a.name} ↔ {path_b.name} "
+                f"{vc.direction} overlap={vc.overlap_pct:.0f}% "
+                f"offset=({vc.offset_x:+.2f}, {vc.offset_y:+.2f})"
+            )
+            return idx, vc
+        log.debug(
+            f"  No overlap: {path_a.name} ↔ {path_b.name} "
+            f"(conf={vc.confidence:.2f}) — {vc.reason}"
+        )
+    return None
+
+
+def _compute_pano_positions(
+    offsets: list[tuple[float, float]],
+    steps: list[tuple[str, float]],
+) -> list[PanoPosition]:
+    """Turn chained bracket offsets into (row, col) grid positions.
+
+    Columns are clustered on the x offsets using the horizontal match steps,
+    rows on the y offsets using the vertical match steps (see _cluster_axis).
+    Offsets are re-based so the top-left-most centre is (0, 0).
+
+    :param list offsets: (x, y) centre of each bracket, relative to the first one
+    :param list steps: (direction, |step|) of every accepted visual match
+    :return: One PanoPosition per bracket, same order as ``offsets``
+    :rtype: list[PanoPosition]
+    """
+    xs = [x for x, _ in offsets]
+    ys = [y for _, y in offsets]
+    cols = _cluster_axis(xs, [s for d, s in steps if d == "horizontal"])
+    rows = _cluster_axis(ys, [s for d, s in steps if d == "vertical"])
+    min_x, min_y = min(xs), min(ys)
+    return [
+        PanoPosition(row=r, col=c, offset_x=round(x - min_x, 3), offset_y=round(y - min_y, 3))
+        for x, y, r, c in zip(xs, ys, rows, cols)
+    ]
+
+
+def _cluster_axis(values: list[float], steps: list[float]) -> list[int]:
+    """Assign 0-based grid indices along one axis.
+
+    Values are sorted and a new index starts wherever two consecutive values
+    differ by more than half the median step measured between overlapping
+    neighbours on this axis. Using the measured step (instead of a fixed
+    threshold) adapts to the overlap the photographer actually used, while
+    hand-held drift within a row/column stays well below half a step.
+    Without any step on this axis (e.g. the vertical axis of a single-row
+    panorama) every value gets index 0.
+
+    :param list[float] values: Centre coordinate of each bracket
+    :param list[float] steps: Absolute step of each match along this axis
+    :return: Grid index of each value, same order as ``values``
+    :rtype: list[int]
+    """
+    indices = [0] * len(values)
+    if not steps:
+        return indices
+
+    tolerance = 0.5 * statistics.median(steps)
+    order = sorted(range(len(values)), key=values.__getitem__)
+    index = 0
+    for prev_i, i in zip(order, order[1:]):
+        if values[i] - values[prev_i] > tolerance:
+            index += 1
+        indices[i] = index
+    return indices
 
 
 # ---------------------------------------------------------------------------
@@ -449,6 +572,7 @@ def grouping_report(pano_groups: list[PanoramaGroup]) -> str:
                 f"  [{j + 1}] {ts}  {len(b.shots)} shots"
                 + (f"  EV=[{', '.join(evs)}]" if evs else "")
                 + ("  ← HDR" if b.is_hdr else "")
+                + (f"  pos=(r{pg.positions[j].row}, c{pg.positions[j].col})" if pg.positions else "")
             )
             for s in b.shots:
                 lines.append(f"       · {s.path.name}")

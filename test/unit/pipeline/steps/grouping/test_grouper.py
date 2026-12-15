@@ -18,6 +18,8 @@ from pathlib import Path
 from pipeline.utils.exif import ExifData
 from pipeline.utils.logger import get_logger
 from pipeline.state import SessionState, GroupType, CaptureSource
+from pipeline.steps.grouping import pano_checker
+from pipeline.steps.grouping.pano_checker import PanoCheckConfig, PanoCheckResult
 from pipeline.steps.grouping.grouper import (
     _form_brackets,
     _form_panorama_groups,
@@ -450,6 +452,131 @@ def test_bracket_index_in_json(tmp_path):
     (tmp_path / "01_grouping_001.json").write_text(json.dumps(edited), encoding="utf-8")
     loaded = load_latest_groups_json(tmp_path)
     assert [b["index"] for b in loaded["groups"][0]["brackets"]] == [0, 1]
+
+
+# ---------------------------------------------------------------------------
+# Panorama layout tests (visual check faked from a ground-truth layout)
+# ---------------------------------------------------------------------------
+
+
+def _fake_overlap_check(layout: dict[str, tuple[float, float]]):
+    """Build a check_panoramic_overlap stand-in driven by true frame centres.
+
+    Two frames overlap when their centres differ by 0.15-0.85 image sizes along
+    one axis and by less than 0.15 along the other; shots missing from the
+    layout overlap nothing.
+    """
+
+    def fake(path_a, path_b, cfg=None, log=None):
+        if path_a.name not in layout or path_b.name not in layout:
+            return PanoCheckResult(confidence=0.9, reason="unrelated")
+        ax, ay = layout[path_a.name]
+        bx, by = layout[path_b.name]
+        dx, dy = bx - ax, by - ay
+        if 0.15 <= abs(dx) <= 0.85 and abs(dy) < 0.15:
+            direction = "horizontal"
+        elif 0.15 <= abs(dy) <= 0.85 and abs(dx) < 0.15:
+            direction = "vertical"
+        else:
+            return PanoCheckResult(confidence=0.9, reason="no overlap")
+        return PanoCheckResult(
+            is_panoramic_overlap=True, direction=direction, confidence=0.9, offset_x=dx, offset_y=dy
+        )
+
+    return fake
+
+
+def _group_layout(monkeypatch, layout: dict[str, tuple[float, float]], names: list[str]):
+    """Group single shots named ``names`` (shot 5 s apart) with the faked visual check."""
+    monkeypatch.setattr(pano_checker, "check_panoramic_overlap", _fake_overlap_check(layout))
+    shots = [make_shot(name, t=i * 5, ev=0, focal=24) for i, name in enumerate(names)]
+    brackets = _form_brackets(shots, MAX_HDR_GAP)
+    return _form_panorama_groups(
+        brackets, MAX_PANO_GAP, FOCAL_LENGTH_TOLERANCE, pano_cfg=PanoCheckConfig(), log=logger
+    )
+
+
+def test_pano_centre_left_right(monkeypatch):
+    """Centre shot first, then left, then right: left and right don't overlap each other."""
+    layout = {"C.jpg": (0.0, 0.0), "L.jpg": (-0.62, 0.02), "R.jpg": (0.6, -0.03)}
+    groups = _group_layout(monkeypatch, layout, ["C.jpg", "L.jpg", "R.jpg"])
+
+    assert len(groups) == 1
+    assert groups[0].group_type == GroupType.PANORAMA
+    assert [(p.row, p.col) for p in groups[0].positions] == [(0, 1), (0, 0), (0, 2)]
+    left = groups[0].positions[1]
+    assert left.offset_x == 0.0
+    assert groups[0].positions[0].offset_x == 0.62
+
+
+def test_pano_two_rows_same_direction(monkeypatch):
+    """Two rows, both shot left to right: first frame of row 2 only overlaps first frame of row 1."""
+    layout = {
+        "A.jpg": (0.0, 0.0), "B.jpg": (0.6, 0.02), "C.jpg": (1.2, 0.01),
+        "D.jpg": (0.03, 0.6), "E.jpg": (0.62, 0.58), "F.jpg": (1.21, 0.62),
+    }
+    groups = _group_layout(monkeypatch, layout, list(layout))
+
+    assert len(groups) == 1
+    assert [(p.row, p.col) for p in groups[0].positions] == [
+        (0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)
+    ]
+
+
+def test_pano_zigzag(monkeypatch):
+    """Row 1 left to right, row 2 right to left; brackets stay in shooting order."""
+    layout = {
+        "A.jpg": (0.0, 0.0), "B.jpg": (0.6, 0.0),
+        "C.jpg": (0.6, 0.6), "D.jpg": (0.0, 0.6),
+    }
+    groups = _group_layout(monkeypatch, layout, list(layout))
+
+    assert len(groups) == 1
+    assert [b.reference_shot.path.name for b in groups[0].brackets] == list(layout)
+    assert [(p.row, p.col) for p in groups[0].positions] == [(0, 0), (0, 1), (1, 1), (1, 0)]
+
+
+def test_pano_vertical_only(monkeypatch):
+    """Single-column panorama shot bottom to top."""
+    layout = {"A.jpg": (0.0, 0.0), "B.jpg": (0.01, -0.55), "C.jpg": (-0.02, -1.1)}
+    groups = _group_layout(monkeypatch, layout, list(layout))
+
+    assert len(groups) == 1
+    assert [(p.row, p.col) for p in groups[0].positions] == [(2, 0), (1, 0), (0, 0)]
+
+
+def test_pano_unrelated_shot_ends_group(monkeypatch):
+    """A shot overlapping no panorama member starts a new group without positions."""
+    layout = {"A.jpg": (0.0, 0.0), "B.jpg": (0.6, 0.0), "C.jpg": (1.2, 0.0)}
+    groups = _group_layout(monkeypatch, layout, ["A.jpg", "B.jpg", "X.jpg", "C.jpg"])
+
+    assert len(groups) == 3
+    assert [(p.row, p.col) for p in groups[0].positions] == [(0, 0), (0, 1)]
+    assert groups[1].positions is None
+    assert groups[2].positions is None
+
+
+def test_pano_info_in_json(monkeypatch):
+    """pano_info is written for panorama brackets only."""
+    from pipeline.steps.grouping.groups_io import panorama_groups_to_json
+
+    layout = {"A.jpg": (0.0, 0.0), "B.jpg": (0.6, 0.0)}
+    groups = _group_layout(monkeypatch, layout, ["A.jpg", "B.jpg", "X.jpg"])
+    json_data = panorama_groups_to_json(groups, Path("/fake"))
+
+    assert [b["pano_info"] for b in json_data[0]["brackets"]] == [
+        {"row": 0, "col": 0, "offset_x": 0.0, "offset_y": 0.0},
+        {"row": 0, "col": 1, "offset_x": 0.6, "offset_y": 0.0},
+    ]
+    assert "pano_info" not in json_data[1]["brackets"][0]
+
+
+def test_pano_without_visual_check_has_no_positions():
+    """Time+focal-only panoramas carry no grid positions."""
+    shots = [make_shot(f"IMG_{i:03d}.jpg", t=i * 5, ev=0, focal=24) for i in range(3)]
+    groups = _form_panorama_groups(_form_brackets(shots, MAX_HDR_GAP), MAX_PANO_GAP, FOCAL_LENGTH_TOLERANCE)
+    assert groups[0].group_type == GroupType.PANORAMA
+    assert groups[0].positions is None
 
 
 if __name__ == "__main__":

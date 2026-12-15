@@ -35,10 +35,20 @@ JSON format
     }
   ]
 }
+
+Brackets of a visually confirmed panorama also carry a ``pano_info`` object
+(absent for every other group):
+
+    "pano_info": {"row": 1, "col": 0, "offset_x": 0.02, "offset_y": 0.61}
+
+``row`` / ``col`` are 0-based grid indices from the top-left; ``offset_x`` /
+``offset_y`` are the bracket centre offsets from the top-left-most centre, as
+fractions of the image width / height. Brackets stay in shooting order.
 """
 
 import json
 import re
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -196,7 +206,10 @@ def panorama_groups_to_json(pano_groups: list, input_dir: Path) -> list[dict]:
                     "reference_shot": offset_info["reference_shot"],
                 }
                 shots.append(shot_dict)
-            brackets.append({"index": bracket_index, "shots": shots})
+            bracket_dict = {"index": bracket_index, "shots": shots}
+            if pg.positions:
+                bracket_dict["pano_info"] = asdict(pg.positions[bracket_index])
+            brackets.append(bracket_dict)
 
         groups_data.append(
             {

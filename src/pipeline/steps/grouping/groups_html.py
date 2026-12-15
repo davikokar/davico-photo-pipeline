@@ -692,6 +692,8 @@ function renumberGroups() {{
 
 function autoType(groupIdx) {{
   const g = groups[groupIdx];
+  // Membership changed: the detected panorama grid no longer applies
+  g.brackets.forEach(b => delete b.pano_info);
   if (g.brackets.length === 0) return;
   const isPano = g.brackets.length > 1;
   const isHdr  = g.brackets.some(b => {{

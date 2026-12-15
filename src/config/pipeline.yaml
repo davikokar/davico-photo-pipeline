@@ -24,7 +24,7 @@ grouper:
     direction_dominance: 0.60  # fraction of motion that must be H or V
     overlap_min:      0.15   # min overlap (< = different scene)
     overlap_max:      0.85   # max overlap (> = duplicate/burst shot)
-    min_confidence_to_override: 0.40  # fallback to time+focal if below this
+    min_confidence_to_override: 0.40  # positive visual results below this are treated as "no overlap"
 
 
 steps:

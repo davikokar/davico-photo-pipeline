@@ -25,21 +25,31 @@ What matters is *what the homography looks like*:
   - Estimated overlap in [OVERLAP_MIN, OVERLAP_MAX]
 
 All four conditions must hold for `is_panoramic_overlap = True`.
+The direction check ignores the sign: B may be left, right, above or below A.
+
+Relative position
+-----------------
+The signed centre displacement of B relative to A is returned as
+`offset_x` / `offset_y`, in fractions of the image width / height
+(+x = B is right of A, +y = B is below A). The grouper chains these offsets
+to place every bracket of a panorama on a grid.
 
 Speed
 -----
 Both images are resized to ANALYSIS_WIDTH pixels wide before LoFTR inference.
-At 840px, LoFTR runs in ~200ms per pair on CPU, ~50ms on GPU.
-For a 20-bracket session this adds 4s (CPU) or 1s (GPU) total — acceptable
-for a one-time grouping step.
+At 840px, LoFTR runs in ~200ms per pair on CPU, ~50ms on GPU. The grouper may
+compare a new bracket against every bracket already in the panorama, so the
+number of pairs grows with the panorama size; resized images are cached to
+avoid re-reading the same file for each pair.
 
-For HDR brackets, the caller should pass the representative (0-EV) shot
+For HDR brackets, the caller should pass the reference (median-EV) shot
 rather than the dark or bright exposure.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 import sys
 from typing import Optional
@@ -82,9 +92,8 @@ DIRECTION_DOMINANCE = 0.60
 OVERLAP_MIN = 0.15
 OVERLAP_MAX = 0.85
 
-# If the visual check cannot reach this confidence level (0-1),
-# the grouper falls back to the time+focal criteria instead of
-# using the visual result.
+# Minimum confidence (0-1) for the grouper to accept a positive visual result.
+# Below this level the pair is treated as NOT panoramic (conservative choice).
 MIN_CONFIDENCE_TO_OVERRIDE = 0.55
 
 
@@ -101,11 +110,14 @@ class PanoCheckResult:
     inliers: int = 0
     confidence: float = 0.0  # 0-1: how sure we are of the result
     reason: str = ""  # human-readable explanation
+    offset_x: float = 0.0  # centre of B relative to A, fraction of image width (+ = right)
+    offset_y: float = 0.0  # centre of B relative to A, fraction of image height (+ = below)
 
     def __str__(self):
         return (
             f"PanoCheck({'✓' if self.is_panoramic_overlap else '✗'}) "
             f"dir={self.direction} overlap={self.overlap_pct:.0f}% "
+            f"offset=({self.offset_x:+.2f}, {self.offset_y:+.2f}) "
             f"inliers={self.inliers} conf={self.confidence:.2f} "
             f"[{self.reason}]"
         )
@@ -158,6 +170,7 @@ def _get_loftr() -> tuple:
 # ---------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=64)
 def _load_gray(path: Path, target_width: int) -> Optional[tuple[np.ndarray, float]]:
     """
     Load a JPEG, resize to target_width maintaining aspect ratio.
@@ -216,13 +229,13 @@ def _analyse_homography(
     img_w: int,
     img_h: int,
     cfg: PanoCheckConfig,
-) -> tuple[bool, str, float, float, str]:
+) -> PanoCheckResult:
     """
     Evaluate the homography by warping image A's corners into image B's
     coordinate system and measuring the geometric relationship.
 
-    Returns:
-        (is_pano, direction, overlap_pct, confidence, reason)
+    Returns a PanoCheckResult without ``inliers``; ``confidence`` is not yet
+    scaled by the inlier ratio.
 
     Unlike affine decomposition (which breaks on perspective homographies),
     this approach works correctly for real panoramic rotations where the
@@ -231,7 +244,7 @@ def _analyse_homography(
     # Normalize
     h22 = H[2, 2]
     if abs(h22) < 1e-6:
-        return False, "none", 0.0, 0.9, "degenerate homography (h22≈0)"
+        return PanoCheckResult(confidence=0.9, reason="degenerate homography (h22≈0)")
     H = H / h22
 
     # Warp corners of image A into image B's coordinate system
@@ -242,7 +255,7 @@ def _analyse_homography(
 
     # Check the warped quad is convex (degenerate H can produce bowties)
     if not cv2.isContourConvex(corners_warped.astype(np.float32)):
-        return False, "none", 0.0, 0.8, "degenerate homography (non-convex warp)"
+        return PanoCheckResult(confidence=0.8, reason="degenerate homography (non-convex warp)")
 
     original_area = float(img_w * img_h)
 
@@ -323,7 +336,16 @@ def _analyse_homography(
         confidence *= 0.7
 
     reason_str = " | ".join(reasons + [f"✗ {f}" for f in failures])
-    return is_pano, direction, overlap_pct, min(confidence, 1.0), reason_str
+    # (tx, ty) is A's centre seen from B, so B relative to A is the opposite
+    return PanoCheckResult(
+        is_panoramic_overlap=is_pano,
+        direction=direction,
+        overlap_pct=overlap_pct,
+        confidence=min(confidence, 1.0),
+        reason=reason_str,
+        offset_x=-tx / img_w,
+        offset_y=-ty / img_h,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -340,9 +362,12 @@ def check_panoramic_overlap(
     """
     Determine whether two images have a panoramic overlap relationship.
 
+    The images may be in any spatial order; ``offset_x`` / ``offset_y`` of
+    the result give the position of B relative to A.
+
     Args:
-        path_a:  Path to the first image (left/top in the panorama).
-        path_b:  Path to the second image (right/bottom).
+        path_a:  Path to the anchor image.
+        path_b:  Path to the image to place relative to the anchor.
         cfg:     PanoCheckConfig (uses module defaults if None).
         log:     Logger adapter.
 
@@ -410,19 +435,15 @@ def check_panoramic_overlap(
         return result
 
     # ── Homography analysis ───────────────────────────────────────────────
-    is_pano, direction, overlap_pct, confidence, reason = _analyse_homography(
-        H, img_w, img_h, cfg
-    )
+    result = _analyse_homography(H, img_w, img_h, cfg)
+    result.inliers = n_inliers
 
     # Scale confidence by inlier ratio (more inliers = more trustworthy H)
     inlier_ratio = n_inliers / max(n_correspondences, 1)
-    confidence = confidence * (0.5 + 0.5 * inlier_ratio)
-
-    result.is_panoramic_overlap = is_pano
-    result.direction = direction
-    result.overlap_pct = round(overlap_pct, 1)
-    result.confidence = round(confidence, 3)
-    result.reason = reason
+    result.confidence = round(result.confidence * (0.5 + 0.5 * inlier_ratio), 3)
+    result.overlap_pct = round(result.overlap_pct, 1)
+    result.offset_x = round(result.offset_x, 4)
+    result.offset_y = round(result.offset_y, 4)
 
     log.debug(f"  → {result}")
     return result
@@ -437,31 +458,19 @@ def check_panoramic_overlap(
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         print(
-            "Usage: python pano_checker.py path_to_image_A path_to_image_B"
+            "Usage (from src/): python -m pipeline.steps.grouping.pano_checker path_to_image_A path_to_image_B"
         )
         sys.exit(1)
 
     path_a = sys.argv[1]
     path_b = sys.argv[2]
-    
-    configuration = PanoCheckConfig(
-        analysis_width=ANALYSIS_WIDTH,
-        min_correspondences=MIN_CORRESPONDENCES,
-        min_inliers=MIN_INLIERS,
-        scale_min=SCALE_MIN,
-        scale_max=SCALE_MAX,
-        max_rotation_deg=MAX_ROTATION_DEG,
-        direction_dominance=DIRECTION_DOMINANCE,
-        overlap_min=OVERLAP_MIN,
-        overlap_max=OVERLAP_MAX,
-        min_confidence_to_override=MIN_CONFIDENCE_TO_OVERRIDE,
-    )
-
 
     panocheck_result = check_panoramic_overlap(
         Path(path_a),
         Path(path_b),
-        cfg=configuration,
+        cfg=PanoCheckConfig(),
     )
 
+    # Windows consoles/pipes default to cp1252, which can't print ✓/✗
+    sys.stdout.reconfigure(encoding="utf-8")
     print(panocheck_result)

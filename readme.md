@@ -124,6 +124,11 @@ central (middle-exposure / reference) shot is identified.
 
 Grouping uses EXIF timing, focal length and EV variation, plus an optional visual
 panorama check (LoFTR feature matching + MAGSAC++ homography) to confirm overlap.
+A new bracket joins a panorama when it overlaps any bracket already in it, so any
+shooting order is recognised (centre-left-right, several rows, zig-zag). Each bracket
+of a visually confirmed panorama gets a `pano_info` entry with its `row`/`col` grid
+position and centre `offset_x`/`offset_y` (fractions of the image size); brackets
+keep their shooting order.
 
 The step writes a versioned `01_grouping_NNN.json` and an interactive
 `01_grouping_review.html`. The pipeline pauses so the user can correct the grouping and
