@@ -47,7 +47,7 @@ def run_group(
     log = log or logger
     session_dir = Path(session_dir)
 
-    exiftool_exe = config.get("grouper", {}).get("exitool_exe", "exiftool")
+    exiftool_exe = config.get("steps", {}).get("grouping", {}).get("exitool_exe", "exiftool")
 
     alignments = load_alignments_json(session_dir)
     if alignments is None:

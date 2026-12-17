@@ -103,13 +103,13 @@ def _get_exiftool_path(config: dict | None = None) -> str:
 
     Args:
         config: Pipeline configuration dict. If provided, looks for
-                config['grouper']['exitool_exe'] (note the typo in config key).
+                config['steps']['grouping']['exitool_exe'] (note the typo in config key).
 
     Returns:
         Path string to exiftool executable, or "exiftool" to use PATH.
     """
-    if config and "grouper" in config:
-        exiftool_path = config.get("grouper", {}).get("exitool_exe")
+    if config:
+        exiftool_path = config.get("steps", {}).get("grouping", {}).get("exitool_exe")
         if exiftool_path:
             return exiftool_path
     return "exiftool"

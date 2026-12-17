@@ -314,7 +314,8 @@ def test_run_group_copies_metadata_of_original_reference(tmp_path):
     (tmp_path / "01_grouping_001.json").write_text(json.dumps(groups), encoding="utf-8")
 
     with patch("pipeline.steps.hdr.hdr_results_mixer.adapter.copy_exif_tags", return_value=True) as copy:
-        run_group("group_001", tmp_path, {**MIXER_CONFIG, "grouper": {"exitool_exe": "exiftool.exe"}})
+        config = {"steps": {**MIXER_CONFIG["steps"], "grouping": {"exitool_exe": "exiftool.exe"}}}
+        run_group("group_001", tmp_path, config)
 
     bracket = load_hdr_mixes_json(tmp_path)["groups"][0]["brackets"][0]
     source, target, exiftool_exe, _ = copy.call_args.args

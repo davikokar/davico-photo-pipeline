@@ -268,7 +268,7 @@ def run_group(
     log.info("hdr_results_mixer: using opacities from %s", settings_file)
     output_dir = session_dir / HDR_MIX_OUTPUT_SUBDIR / group_id
     originals = _original_references(load_latest_groups_json(session_dir), group_id)
-    exiftool_exe = config.get("grouper", {}).get("exitool_exe", "exiftool")
+    exiftool_exe = config.get("steps", {}).get("grouping", {}).get("exitool_exe", "exiftool")
 
     bracket_payloads = []
     for bracket in settings_group["brackets"]:

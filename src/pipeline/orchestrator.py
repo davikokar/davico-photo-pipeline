@@ -15,6 +15,7 @@ from pipeline.utils.logger import get_logger, step_logger
 logger = get_logger(__name__)
 
 HDR_GROUP_TYPES = ("hdr", "hdr+panorama")
+PANORAMA_GROUP_TYPES = ("panorama", "hdr+panorama")
 
 
 # ---------------------------------------------------------------------------
@@ -154,6 +155,13 @@ class Orchestrator:
         for group in self.state.all_groups():
             self._process_group_after_dust_review(group)
 
+        if self._stitch_review_pending() and not self._confirm_stitch_review():
+            self.logger.warning("User stopped at projection review — use `resume` to continue")
+            return
+
+        for group in self.state.all_groups():
+            self._process_group_after_stitch_review(group)
+
         # HDR review point
         if not _review_hdr(self.state):
             self.logger.warning("User aborted after HDR review")
@@ -225,9 +233,13 @@ class Orchestrator:
             self._dispatch_step(group, step)
 
     def _process_group_after_dust_review(self, group: dict):
-        """Run dust removal and stitching for a group."""
-        for step in ["dust_removal", "stitch"]:
+        """Run dust removal and the stitching previews for a group."""
+        for step in ["dust_removal", "stitch_prepare"]:
             self._dispatch_step(group, step)
+
+    def _process_group_after_stitch_review(self, group: dict):
+        """Stitch a group with the reviewed projection."""
+        self._dispatch_step(group, "stitch")
 
     def _hdr_mix_pending(self) -> bool:
         """True if some group is prepared for mixing but not mixed yet."""
@@ -288,6 +300,31 @@ class Orchestrator:
             print("  Mark the spots as dust / not dust, export 08_dust_detection_NNN.json into the session dir.")
             print(f"  Decisions in use: {reviewed_file or 'none yet'} — {confirmed} spot(s) confirmed as dust")
             answer = _ask("Remove the confirmed spots? (y = remove, n = stop, r = re-check)", ["y", "n", "r"])
+            if answer != "r":
+                return answer == "y"
+
+    def _stitch_review_pending(self) -> bool:
+        """True if some group has projection previews but has not been stitched yet."""
+        return any(
+            self.state.get_step_status(g["id"], "stitch_prepare") == StepStatus.DONE
+            and self.state.get_step_status(g["id"], "stitch") != StepStatus.DONE
+            for g in self.state.all_groups()
+        )
+
+    def _confirm_stitch_review(self) -> bool:
+        """Loop on the projection review until the user confirms or stops."""
+        from pipeline.steps.stitching.adapter import REVIEW_HTML_FILENAME
+        from pipeline.steps.stitching.stitching_io import STITCH_SETTINGS_FILENAME, load_stitch_settings
+
+        while True:
+            _, reviewed_file = load_stitch_settings(self.state.session_dir)
+            print("\n" + "─" * 60)
+            print("REVIEW POINT — Panorama projection")
+            print("─" * 60)
+            print(f"\n  Review page: {self.state.session_dir / REVIEW_HTML_FILENAME}")
+            print("  Choose the projection of each panorama, export 10_stitching_settings_NNN.json to the session dir.")
+            print(f"  Projections in use: {reviewed_file or STITCH_SETTINGS_FILENAME + ' (defaults)'}")
+            answer = _ask("Stitch with these projections? (y = stitch, n = stop, r = re-check)", ["y", "n", "r"])
             if answer != "r":
                 return answer == "y"
 
@@ -584,14 +621,43 @@ class Orchestrator:
             return None
         return str(result)
 
+    def _run_stitch_prepare(self, group: dict, log) -> str | None:
+        """Render previews of the candidate projections for the projection review."""
+        if group["type"] not in PANORAMA_GROUP_TYPES:
+            self.state.step_skip(group["id"], "stitch_prepare", reason="not a panorama")
+            return None
+        if self.config.get("steps", {}).get("stitching", {}).get("projection"):
+            self.state.step_skip(group["id"], "stitch_prepare", reason="projection set in config")
+            return None
+
+        from pipeline.steps.stitching.adapter import prepare_group
+
+        result = prepare_group(
+            group_id=group["id"],
+            session_dir=self.state.session_dir,
+            config=self.config,
+            log=log,
+        )
+        if result is None:
+            self.state.step_skip(group["id"], "stitch_prepare", reason="no projection choice")
+            return None
+        return str(result)
+
     def _run_stitch(self, group: dict, log) -> str | None:
-        """Stitch panoramic sequence."""
-        if group["type"] not in ("panorama", "hdr+panorama"):
+        """Stitch the panorama with Microsoft ICE, using the configured or reviewed projection."""
+        if group["type"] not in PANORAMA_GROUP_TYPES:
             self.state.step_skip(group["id"], "stitch", reason="not a panorama")
             return None
-        # TODO: implement pipeline/steps/stitcher.py
-        log.info("Panorama stitch (stub)")
-        return None
+
+        from pipeline.steps.stitching.adapter import run_group
+
+        result = run_group(
+            group_id=group["id"],
+            session_dir=self.state.session_dir,
+            config=self.config,
+            log=log,
+        )
+        return str(result)
 
     def _run_geometry(self, group: dict, log) -> str | None:
         """Lens distortion + perspective + horizon correction."""

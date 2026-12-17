@@ -3,31 +3,30 @@ pipeline:
   output: ./output
   keep_intermediates: true   # set to false in production to save disk space
 
-grouper:
-  exitool_exe: "C:\\temp\\exiftool.exe"
-
-  max_hdr_gap: 2.0
-  max_pano_gap: 10.0
-  focal_length_tolerance: 1.0
-  ev_variation_threshold: 0.8
-
-  # Visual panorama check — LoFTR feature matching + MAGSAC++ homography.
-  # Set to false to disable and rely only on time+focal criteria.
-  pano_visual_check: true
-
-  # Fine-tuning (only used when pano_visual_check: true).
-  pano_check:
-    analysis_width:   840    # px to resize images to (must be divisible by 8 for LoFTR)
-    min_correspondences: 20  # min LoFTR correspondences to attempt homography
-    min_inliers:      15     # min MAGSAC++ inliers to trust the homography
-    max_rotation_deg: 20.0   # max tilt between shots (degrees)
-    direction_dominance: 0.60  # fraction of motion that must be H or V
-    overlap_min:      0.15   # min overlap (< = different scene)
-    overlap_max:      0.85   # max overlap (> = duplicate/burst shot)
-    min_confidence_to_override: 0.40  # positive visual results below this are treated as "no overlap"
-
-
 steps:
+  grouping:
+    exitool_exe: "C:\\temp\\exiftool.exe"
+
+    max_hdr_gap: 2.0
+    max_pano_gap: 10.0
+    focal_length_tolerance: 1.0
+    ev_variation_threshold: 0.8
+
+    # Visual panorama check — LoFTR feature matching + MAGSAC++ homography.
+    # Set to false to disable and rely only on time+focal criteria.
+    pano_visual_check: true
+
+    # Fine-tuning (only used when pano_visual_check: true).
+    pano_check:
+      analysis_width:   840    # px to resize images to (must be divisible by 8 for LoFTR)
+      min_correspondences: 20  # min LoFTR correspondences to attempt homography
+      min_inliers:      15     # min MAGSAC++ inliers to trust the homography
+      max_rotation_deg: 20.0   # max tilt between shots (degrees)
+      direction_dominance: 0.60  # fraction of motion that must be H or V
+      overlap_min:      0.15   # min overlap (< = different scene)
+      overlap_max:      0.85   # max overlap (> = duplicate/burst shot)
+      min_confidence_to_override: 0.40  # positive visual results below this are treated as "no overlap"
+
   hdr:
     raw_to_jpg:
       convert_base_exposure: false  # convert RAW with "0" recipe; false = skip (original JPGs already exist)
@@ -61,7 +60,7 @@ steps:
       clip_low: 10               # pixels <= this in the raw image are treated as crushed shadows and excluded from detection
       clip_high: 245             # pixels >= this in the raw image are treated as blown highlights and excluded from detection
       diagnose: True             # if true, writes red-overlay visualisation of detected ghost areas
-    merging:
+    merger:
       photomatix_exe: "C:\\Program Files\\PhotomatixPro4\\PhotomatixCL.exe"
       # ── Styles to generate ────────────────────────────────────────────────
       # Options: natural, realistic, photographic
@@ -180,9 +179,20 @@ steps:
       min_darkening: 0.003             # spots darkening the image less than this (0.3%) are left untouched
 
 
-  stitch:
-    tool: hugin                # options: hugin, opencv
-    projection: equirectangular
+  stitching:
+    # Microsoft Image Composite Editor engine, driven by spikes/ice_stitch (build: dotnet build -c Release IceStitch).
+    # Relative paths are resolved against this file.
+    ice_stitch_exe: "../../spikes/ice_stitch/IceStitch/bin/Release/net48/ice_stitch.exe"
+    ice_dir: ""                # folder with StitchEngine.dll; empty = IceDir of ice_stitch.exe.config
+    projection: null           # perspective, cylindrical, spherical, mercator, fisheye, orthographic, stereographic;
+                               # null = choose per panorama in 10_stitching_review.html
+    crop_mode: crop            # crop = largest rectangle without empty areas, none = full extent (empty areas white),
+                               # fill = full extent with the empty areas filled in by ICE
+    jpeg_quality: 100          # 1 - 100
+    scale: 1.0                 # output size relative to the stitched panorama
+    preview_projections: [cylindrical, spherical, perspective]  # rendered for the review when projection is null
+    preview_scale: 0.2         # preview size relative to the stitched panorama
+    task_timeout_sec: 3600     # per engine task (align, composite, project, export)
 
   geometry:
     lens_correction: true

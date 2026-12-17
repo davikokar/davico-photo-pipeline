@@ -110,6 +110,8 @@ hdr_results_mixer   (HDR groups; blends styles with the reviewed opacities)
 sensor_dust         (terrestrial groups; dust detection on reference images)
   └─ human review (08_dust_detection_review.html: dust / not dust per spot)
 dust_removal        (groups with spots confirmed as dust; 09_dust_removal_review.html to check the result)
+stitch_prepare      (panorama groups, only if steps.stitching.projection is null; projection previews)
+  └─ human review (10_stitching_review.html: projection per panorama)
 stitch              (panorama groups only)
   └─ human review (post-HDR)
 geometry → crop → optics → color → cleanup
@@ -249,8 +251,43 @@ Outputs in the session directory:
 
 ### 7. Stitching & finishing
 
-Panorama groups are stitched (Hugin/OpenCV), followed by `geometry`, `crop`,
-`optics`, `color` and `cleanup` finishing steps before the final review point.
+Panorama groups (`panorama`, `hdr+panorama`) are stitched with the engine of **Microsoft Image
+Composite Editor (ICE)**, driven headlessly by `ice_stitch.exe` (see
+[`spikes/ice_stitch`](spikes/ice_stitch/README.md); Windows only). It is followed by `geometry`,
+`crop`, `optics`, `color` and `cleanup` finishing steps before the final review point.
+
+**Images.** Each bracket contributes one image, in shooting order: its dust-removed image
+(`09_dust_removal/`) if spots were removed, else its HDR mix output (`07_hdr_mixing/`), else the
+original shot (non-HDR panoramas). An HDR bracket without a mix output is an error rather than a
+silent fallback to a single exposure. The camera motion is detected automatically.
+
+**Projection.** If `steps.stitching.projection` is set it is used as is. If it is `null`, the pipeline
+prepares a review (`stitch_prepare`): one low-resolution preview per `preview_projections` entry is
+rendered from a single alignment, and the run pauses at `10_stitching_review.html`, which shows every
+projection of every panorama with the area kept by the `crop` mode outlined. ICE's own choice is
+pre-selected. Choose a projection per panorama, export `10_stitching_settings_NNN.json` into the
+session directory and answer `y` (`r` re-reads the exported file, `n` stops); without an export the
+pre-selected projections are used. If the engine finds no projection choice (the camera motion is not
+a rotation), the group is stitched without review.
+
+**Crop** (`crop_mode`):
+
+- `crop` — the largest rectangle without empty areas;
+- `none` — the full projected extent, the empty areas stay white;
+- `fill` — the full projected extent, the empty areas are filled in by ICE.
+
+The panorama is written as JPEG and gets the camera metadata (exiftool) of the first original shot.
+
+Outputs in the session directory:
+
+- `10_stitching.json` — per group: the input images and where each came from, the camera motion,
+  the projection and whether it came from the config, the review or the defaults, the crop mode,
+  size, warnings (e.g. not all images aligned) and timings.
+- `10_stitching/<group_id>/<group_id>_panorama.jpg` — the panorama.
+- `10_stitching/<group_id>/preview/` — the projection previews.
+- `10_stitching/<group_id>/*_job.json`, `*_result.json`, `*.log` — what was passed to `ice_stitch.exe`,
+  what it returned and its log.
+- `10_stitching_settings.json` / `10_stitching_review.html` — previews and the review page.
 
 ---
 
@@ -306,8 +343,8 @@ Notes:
   into it; if omitted, `pipeline.workspace` is used).
 - Valid `--step` values match the pipeline steps: `grouping`, `raw_to_jpg`,
   `align`, `exif_restore`, `ghost_detection`, `hdr_merge`, `ghost_application`,
-  `hdr_mix_prepare`, `hdr_results_mixer`, `sensor_dust`, `dust_removal`, `stitch`, `geometry`, `crop`, `optics`,
-  `color`, `cleanup`.
+  `hdr_mix_prepare`, `hdr_results_mixer`, `sensor_dust`, `dust_removal`, `stitch_prepare`, `stitch`, `geometry`, `crop`,
+  `optics`, `color`, `cleanup`.
 
 ---
 
@@ -317,13 +354,13 @@ All behaviour is driven by [`src/config/pipeline.yaml`](src/config/pipeline.yaml
 Key sections:
 
 - `pipeline` — workspace/output folders and whether intermediates are kept.
-- `grouper` — exiftool path, HDR/panorama gap thresholds, focal-length tolerance and
+- `steps.grouping` — exiftool path, HDR/panorama gap thresholds, focal-length tolerance and
   the optional visual panorama check (`pano_visual_check`, `pano_check`).
 - `steps.hdr.raw_to_jpg` — DPP4 CLI path, JPEG quality, RAW extensions and recipe
   file mapping.
 - `steps.hdr.aligner` / `ghost_detector` — alignment diagnostics and ghost-detection
   tuning (thresholds, SSIM scales, chroma weighting, clipping).
-- `steps.hdr.merging` — Photomatix executable, styles to generate, ghost thresholds
+- `steps.hdr.merger` — Photomatix executable, styles to generate, ghost thresholds
   and per-style tone parameters.
 - `steps.hdr.hdr_results_mixer` — default opacity stack (ground/sky % per style),
   source preference, preview size and sky detection (`hybrid` SegFormer + guided
@@ -334,7 +371,10 @@ Key sections:
 - `steps.sensor_dust.dust_removal` — enable/disable and the gain-correction tuning: search
   radius, spot edge level, feather, attenuation blur (`gain_sigma`) and the minimum darkening
   below which a spot is left untouched.
-- `stitch`, `geometry`, `crop`, `optics`, `color`, `cleanup` — finishing options.
+- `steps.stitching` — path of `ice_stitch.exe`, optional ICE folder (`ice_dir`), projection (`null` = choose
+  in the review page), `crop_mode`, `jpeg_quality`, `scale`, and the previews of the review
+  (`preview_projections`, `preview_scale`).
+- `geometry`, `crop`, `optics`, `color`, `cleanup` — finishing options.
 - `notifications`, `review_points` — completion notifications and which review
   checkpoints are active.
 
@@ -349,10 +389,17 @@ These must be installed and their paths set in `pipeline.yaml`.
 
 | Tool | Purpose | Config key |
 |------|---------|------------|
-| **exiftool** | Read EXIF for grouping/exposure | `grouper.exitool_exe` |
+| **exiftool** | Read EXIF for grouping/exposure | `steps.grouping.exitool_exe` |
 | **Canon DPP4 CLI** (`dpp4cli`) | RAW → JPG with exposure recipes | `steps.hdr.raw_to_jpg.dpp4cli_exe` |
-| **Photomatix Pro CLI** | HDR merging | `steps.hdr.merging.photomatix_exe` |
-| **Hugin** (or OpenCV) | Panorama stitching | `stitch.tool` |
+| **Photomatix Pro CLI** | HDR merging | `steps.hdr.merger.photomatix_exe` |
+| **Image Composite Editor** + `ice_stitch.exe` | Panorama stitching | `steps.stitching.ice_stitch_exe`, `steps.stitching.ice_dir` |
+
+**ice_stitch.exe** is built once from this repository (needs the .NET SDK; ICE itself must be
+installed, its folder is set in `ice_stitch.exe.config` or `steps.stitching.ice_dir`):
+
+```bash
+dotnet build -c Release spikes/ice_stitch/IceStitch
+```
 
 **RawTherapee** is a supported alternative RAW converter. Example CLI usage:
 
@@ -425,6 +472,7 @@ src/
       sensor_dust/
         dust_detection/  # KlarSky detector, IO, review HTML
         dust_removal/    # gain-correction retouching, IO
+      stitching/         # ICE runner (ice_stitch.exe), projection review HTML, IO
     utils/               # exif, logging
   models/klarsky/        # bundled KlarSky weights + licence (AGPL-3.0)
 docs/json_examples/      # sample group JSON per step

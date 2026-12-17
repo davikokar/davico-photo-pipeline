@@ -20,7 +20,7 @@ def _get_exe() -> str:
     global PHOTOMATIX_EXE
     if PHOTOMATIX_EXE is None:
         config = load_config(DEFAULT_CONFIG)
-        PHOTOMATIX_EXE = config["steps"]["hdr"]["merging"]["photomatix_exe"]
+        PHOTOMATIX_EXE = config["steps"]["hdr"]["merger"]["photomatix_exe"]
     return PHOTOMATIX_EXE
 
 

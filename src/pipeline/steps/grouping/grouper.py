@@ -480,7 +480,7 @@ def run_grouper(
     """Scan input_dir, detect groups, and return them.
 
     :param Path input_dir: Folder containing source JPEG files
-    :param dict config: Optional full pipeline config (only ``grouper`` section is read)
+    :param dict config: Optional full pipeline config (only ``steps.grouping`` section is read)
     :param log: Optional logger
     :return: List of detected PanoramaGroup objects
     :rtype: list[PanoramaGroup]
@@ -488,12 +488,12 @@ def run_grouper(
     log = log or logger
     input_dir = Path(input_dir)
 
-    cfg = (config or {}).get("grouper", {})
+    cfg = (config or {}).get("steps", {}).get("grouping", {})
     max_hdr_gap = float(cfg.get("max_hdr_gap", MAX_HDR_GAP))
     max_pano_gap = float(cfg.get("max_pano_gap", MAX_PANO_GAP))
     focal_tol = float(cfg.get("focal_length_tolerance", FOCAL_LENGTH_TOLERANCE))
 
-    # Build PanoCheckConfig from the 'grouper.pano_check' sub-section.
+    # Build PanoCheckConfig from the 'steps.grouping.pano_check' sub-section.
     # If the key is absent or pano_visual_check=false, visual checking is disabled.
     pano_cfg = None
     if cfg.get("pano_visual_check", PANO_VISUAL_CHECK):

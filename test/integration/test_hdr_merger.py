@@ -74,13 +74,13 @@ def test_hdr_merger_integration(session_dir, mock_photomatix):
     config = load_config(DEFAULT_CONFIG)
 
     # Enable all styles including photographic
-    config["steps"]["hdr"]["merging"]["styles"] = ALL_STYLES
+    config["steps"]["hdr"]["merger"]["styles"] = ALL_STYLES
 
     # Provide a dummy xmp file for the photographic style
     if mock_photomatix:
         tmp_xmp = Path(tempfile.gettempdir()) / "test_photographic.xmp"
         tmp_xmp.write_text("<x:xmpmeta/>", encoding="utf-8")
-        config["steps"]["hdr"]["merging"]["xmp_settings"] = str(tmp_xmp)
+        config["steps"]["hdr"]["merger"]["xmp_settings"] = str(tmp_xmp)
 
     workspace = Path(session_dir).parent
     session_id = Path(session_dir).name

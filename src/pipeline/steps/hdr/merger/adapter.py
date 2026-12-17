@@ -55,7 +55,7 @@ def run_group(
     log = log or logger
     session_dir = Path(session_dir)
 
-    merging_cfg = config.get("steps", {}).get("hdr", {}).get("merging", {})
+    merging_cfg = config.get("steps", {}).get("hdr", {}).get("merger", {})
     config_dir = _config_dir(config)
 
     settings = _build_photomatix_settings(merging_cfg, config_dir)
@@ -434,7 +434,7 @@ def _merge_bracket_source_set(
 
 
 def _build_photomatix_settings(merging_cfg: dict, config_dir: Path) -> PhotomatixSettings:
-    """Build PhotomatixSettings from the merging config section."""
+    """Build PhotomatixSettings from the merger config section."""
     exe_path = merging_cfg.get("photomatix_exe", "PhotomatixCL.exe")
     xmp_value = merging_cfg.get("xmp_settings", "") or merging_cfg.get("photographic", {}).get("xmp_settings", "")
     xmp_path = _resolve_path(xmp_value, config_dir) if xmp_value else None
