@@ -6,6 +6,7 @@ Enables resume of interrupted sessions and selective reprocessing.
 """
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -111,7 +112,8 @@ class SessionState:
     """
     Loads, mutates, and persists the session state JSON.
 
-    All mutations call save() automatically to keep the file in sync.
+    All mutations call save() automatically to keep the file in sync;
+    ``on_save`` (if set) is called after every save.
     """
 
     def __init__(
@@ -127,6 +129,7 @@ class SessionState:
         self.state_file = self.session_dir / "state.json"
         self.log_dir = self.session_dir / "logs"
         self.raw_dir = raw_dir
+        self.on_save: Callable[[], None] | None = None
 
         # Create directories
         for d in [self.session_dir, self.log_dir]:
@@ -162,6 +165,8 @@ class SessionState:
         self._state["updated_at"] = datetime.now().isoformat()
         with open(self.state_file, "w", encoding="utf-8") as f:
             json.dump(self._state, f, indent=2, ensure_ascii=False)
+        if self.on_save is not None:
+            self.on_save()
 
     # ------------------------------------------------------------------
     # Groups

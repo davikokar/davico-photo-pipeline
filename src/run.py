@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pipeline.state import SessionState
 from pipeline.orchestrator import Orchestrator
+from pipeline.summary import format_summary, write_summary
 from pipeline.utils.logger import get_logger
 
 logger = get_logger("run")
@@ -106,6 +107,7 @@ def cmd_status(args):
 
     state = SessionState(workspace=workspace, session_id=session_id)
     print(state.summary())
+    print(format_summary(write_summary(state)))
 
 
 # ---------------------------------------------------------------------------

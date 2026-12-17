@@ -12,17 +12,15 @@
   Writes ``10_stitching/<group_id>/<group_id>_panorama.jpg``, copies the camera metadata of the first
   original shot onto it (exiftool) and upserts the group into ``10_stitching.json``.
 
-Each image fed to the stitcher is, in order of preference: its dust-removed image
-(``09_dust_removal.json``), its HDR mix output (``07_hdr_mixing.json``), the original shot (non-HDR
-panoramas only).
+Each image fed to the stitcher is the latest image of its bracket (see :mod:`pipeline.current_images`).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 from pipeline.artifacts import STITCHING
+from pipeline.current_images import CurrentImage, reference_shot, resolve_current_images
 from pipeline.steps.grouping.groups_io import load_latest_groups_json
 from pipeline.steps.hdr.exif_restore.restorer import copy_exif_tags
 from pipeline.steps.hdr.hdr_results_mixer.hdr_mixes_io import load_hdr_mixes_json
@@ -50,25 +48,11 @@ logger = get_logger(__name__)
 
 OUTPUT_SUBDIR = STITCHING
 REVIEW_HTML_FILENAME = f"{STITCHING}_review.html"
-HDR_GROUP_TYPES = ("hdr", "hdr+panorama")
-
-SOURCE_DUST_REMOVAL = "dust_removal"
-SOURCE_HDR_MIX = "hdr_mixing"
-SOURCE_ORIGINAL = "original"
 
 PROJECTION_FROM_CONFIG = "config"
 PROJECTION_FROM_REVIEW = "review"
 PROJECTION_DEFAULT = "default"
 PROJECTION_AUTO = "auto"
-
-
-@dataclass(frozen=True)
-class StitchInput:
-    """One image fed to the stitcher."""
-
-    bracket_index: int
-    path: Path
-    source: str
 
 
 # ---------------------------------------------------------------------------
@@ -214,7 +198,7 @@ def select_inputs(
     removal_group: dict | None,
     input_dir: Path,
     session_dir: Path,
-) -> list[StitchInput]:
+) -> list[CurrentImage]:
     """Pick the image of each bracket to stitch, in shooting order.
 
     :param dict group: Group entry from the groups JSON
@@ -227,46 +211,23 @@ def select_inputs(
     :raises FileNotFoundError: If a selected image does not exist
     """
     group_id = group["id"]
-    cleaned = {
-        image["bracket_index"]: session_dir / image["output"] for image in (removal_group or {}).get("images", [])
-    }
-    mixed = {
-        bracket["index"]: session_dir / bracket["relative_path"] for bracket in (mixes_group or {}).get("brackets", [])
-    }
-    is_hdr = group.get("type") in HDR_GROUP_TYPES
-
-    inputs = []
-    for position, bracket in enumerate(group.get("brackets", [])):
-        index = bracket.get("index", position)
-        if index in cleaned:
-            item = StitchInput(index, cleaned[index], SOURCE_DUST_REMOVAL)
-        elif index in mixed:
-            item = StitchInput(index, mixed[index], SOURCE_HDR_MIX)
-        elif is_hdr:
-            # An unmixed single exposure would silently ruin the HDR result
-            raise ValueError(f"{group_id}: bracket {index} has no HDR mix output")
-        else:
-            item = StitchInput(index, input_dir / _reference_shot(bracket)["filename"], SOURCE_ORIGINAL)
+    inputs = resolve_current_images(group, mixes_group, removal_group, input_dir, session_dir)
+    for item in inputs:
+        if item.path is None:
+            raise ValueError(f"{group_id}: bracket {item.bracket_index} has no HDR mix output")
         if not item.path.is_file():
-            raise FileNotFoundError(f"{group_id}: image of bracket {index} not found: {item.path}")
-        inputs.append(item)
+            raise FileNotFoundError(f"{group_id}: image of bracket {item.bracket_index} not found: {item.path}")
 
     if len(inputs) < 2:
         raise ValueError(f"{group_id}: a panorama needs at least 2 images, found {len(inputs)}")
     return inputs
 
 
-def _reference_shot(bracket: dict) -> dict:
-    shots = bracket["shots"]
-    # Hand-edited groups JSON may lack the flag — fall back to the middle shot
-    return next((shot for shot in shots if shot.get("reference_shot")), shots[len(shots) // 2])
-
-
 def _first_original(group: dict, input_dir: Path) -> Path:
-    return input_dir / _reference_shot(group["brackets"][0])["filename"]
+    return input_dir / reference_shot(group["brackets"][0])["filename"]
 
 
-def _load_group_inputs(group_id: str, session_dir: Path) -> tuple[dict, dict, list[StitchInput]]:
+def _load_group_inputs(group_id: str, session_dir: Path) -> tuple[dict, dict, list[CurrentImage]]:
     """Load the groups JSON and select the images of one group."""
     groups_payload = load_latest_groups_json(session_dir)
     group = _find_group(groups_payload, group_id)

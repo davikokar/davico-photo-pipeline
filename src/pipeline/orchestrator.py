@@ -10,6 +10,7 @@ from typing import Callable
 
 from pipeline.artifacts import DUST_REMOVAL
 from pipeline.state import SessionState, StepStatus, PIPELINE_STEPS
+from pipeline.summary import SUMMARY_FILENAME, write_summary
 from pipeline.utils.logger import get_logger, step_logger
 
 logger = get_logger(__name__)
@@ -120,6 +121,16 @@ class Orchestrator:
             "orchestrator",
             log_file=state.log_dir / "pipeline.log",
         )
+
+        state.on_save = self._write_summary
+        self._write_summary()
+
+    def _write_summary(self):
+        """Refresh 00_summary.json; never let the overview break the pipeline."""
+        try:
+            write_summary(self.state)
+        except (OSError, ValueError, KeyError) as e:
+            self.logger.warning(f"Could not write {SUMMARY_FILENAME}: {e}")
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -662,29 +673,29 @@ class Orchestrator:
     def _run_geometry(self, group: dict, log) -> str | None:
         """Lens distortion + perspective + horizon correction."""
         # TODO: implement pipeline/steps/geometry.py
-        log.info("Geometry correction (stub)")
+        self.state.step_skip(group["id"], "geometry", reason="not implemented yet")
         return None
 
     def _run_crop(self, group: dict, log) -> str | None:
         """Crop and/or content-aware fill irregular borders."""
         # TODO: implement pipeline/steps/crop.py
-        log.info("Crop/fill (stub)")
+        self.state.step_skip(group["id"], "crop", reason="not implemented yet")
         return None
 
     def _run_optics(self, group: dict, log) -> str | None:
         """Chromatic aberration + noise reduction."""
         # TODO: implement pipeline/steps/optics.py
-        log.info("Optics correction (stub)")
+        self.state.step_skip(group["id"], "optics", reason="not implemented yet")
         return None
 
     def _run_color(self, group: dict, log) -> str | None:
         """Color grading and tone correction."""
         # TODO: implement pipeline/steps/color.py
-        log.info("Color correction (stub)")
+        self.state.step_skip(group["id"], "color", reason="not implemented yet")
         return None
 
     def _run_cleanup(self, group: dict, log) -> str | None:
         """Remove distracting elements via inpainting."""
         # TODO: implement pipeline/steps/cleanup.py
-        log.info("Cleanup/inpainting (stub)")
+        self.state.step_skip(group["id"], "cleanup", reason="not implemented yet")
         return None

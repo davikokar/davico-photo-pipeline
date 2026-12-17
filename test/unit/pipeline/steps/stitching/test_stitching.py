@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from pipeline.current_images import SOURCE_DUST_REMOVAL, SOURCE_HDR_MIX, SOURCE_ORIGINAL
 from pipeline.orchestrator import Orchestrator
 from pipeline.state import SessionState, StepStatus
 from pipeline.steps.stitching import adapter
@@ -14,9 +15,6 @@ from pipeline.steps.stitching.adapter import (
     PROJECTION_DEFAULT,
     PROJECTION_FROM_CONFIG,
     PROJECTION_FROM_REVIEW,
-    SOURCE_DUST_REMOVAL,
-    SOURCE_HDR_MIX,
-    SOURCE_ORIGINAL,
     prepare_group,
     run_group,
     select_inputs,
